@@ -448,6 +448,17 @@ details.fold .sec-body{padding:0 0 12px 18px;color:var(--hi);font-size:14px}deta
 .cal .dots{display:flex;gap:3px;margin-top:3px;min-height:6px}.cal .dots i{width:6px;height:6px;border-radius:2px;border:1px solid var(--gray)}
 .cal .dots i.r{border-radius:50%}.cal .dots i.on{background:var(--scarlet-tx);border-color:var(--scarlet-tx)}
 .wd.sel{border-color:var(--scarlet)}
+/* ---- phone fixes ---- */
+.tabbar{left:0;right:0;bottom:0;border-radius:0;border-width:1px 0 0;padding-bottom:env(safe-area-inset-bottom);max-width:none;margin:0;box-shadow:0 -4px 20px rgba(0,0,0,.35);background:rgba(20,22,23,.92)}
+#sheet{top:0;bottom:auto;height:100%}
+#sheet .bd{touch-action:none}
+#sheet .pane{max-height:calc(100% - 10px);overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+#sheet .pane.tall{height:calc(100% - 10px)}
+.stickyq{position:sticky;top:-14px;z-index:3;background:var(--panel);padding:8px 0 8px;margin-top:4px}
+#overlay{overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+html,body{overflow-x:hidden;max-width:100%}
+body.lock{overflow:hidden}
+.wk{overflow:visible;gap:4px}.wk .wd{flex:1 1 0;min-width:0;padding:7px 2px}.wk .wd .n{font-size:9.5px;white-space:nowrap}.wk .wd .t{font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 </style>
 </head>
 <body>
@@ -1599,8 +1610,9 @@ function esc(s){ return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&
 function r0(x){ return Math.round(x||0); }
 function uid(p){ return (p||'')+Date.now().toString(36)+Math.random().toString(36).slice(2,6); }
 let toastT=null; function toast(m){ const t=$('toast'); if(!t) return; t.textContent=m; t.style.display='block'; clearTimeout(toastT); toastT=setTimeout(()=>t.style.display='none',2600); }
-function openSheet(h){ $('sheetPane').innerHTML='<div class="grab"></div>'+h; $('sheet').classList.add('open'); animateIn($('sheetPane')); }
-function closeSheet(){ stopScan(); $('sheet').classList.remove('open'); $('sheetPane').innerHTML=''; }
+function fitVV(){ const v=window.visualViewport, s=$('sheet'); if(!v||!s) return; s.style.top=v.offsetTop+'px'; s.style.height=v.height+'px'; }
+function openSheet(h,tall){ const p=$('sheetPane'); p.innerHTML='<div class="grab"></div>'+h; p.classList.toggle('tall',!!tall); $('sheet').classList.add('open'); document.body.classList.add('lock'); fitVV(); animateIn(p); }
+function closeSheet(){ stopScan(); $('sheet').classList.remove('open'); $('sheetPane').innerHTML=''; document.body.classList.remove('lock'); }
 function header(t,sub,right){ return '<header class="appbar"><div class="wrap"><h1>'+t+(sub?'<div class="sub">'+sub+'</div>':'')+'</h1>'+(right||'')+'</div></header>'; }
 function ring(pct,size,sw,inner,over){ const r=(size-sw)/2, c=2*Math.PI*r, p=Math.max(0,Math.min(1,pct||0)), h=size/2;
   return '<div class="ring" style="width:'+size+'px;height:'+size+'px"><svg viewBox="0 0 '+size+' '+size+'"><circle cx="'+h+'" cy="'+h+'" r="'+r+'" stroke="#25292C" stroke-width="'+sw+'" fill="none"/><circle class="arc" cx="'+h+'" cy="'+h+'" r="'+r+'" stroke="'+(over?'#F0506A':'#BA0C2F')+'" stroke-width="'+sw+'" fill="none" stroke-linecap="round" stroke-dasharray="'+c.toFixed(1)+'" stroke-dashoffset="'+(c*(1-p)).toFixed(1)+'" style="--c:'+c.toFixed(1)+'" transform="rotate(-90 '+h+' '+h+')"/></svg><div class="ri">'+inner+'</div></div>'; }
@@ -1859,9 +1871,9 @@ function renderFood(){ const ds=UI.foodDate||todayStr(), isT=ds===todayStr(), N=
   return h+'</div>'; }
 let FS={meal:'Breakfast',q:'',results:[],loading:false,err:'',mode:'log'};
 function addFood(meal,mode){ FS={meal:meal||mealNow(),q:'',results:[],loading:false,err:'',mode:mode||'log'}; renderAddFood(); }
-function renderAddFood(){ let h='<h2>'+(FS.mode==='recipe'?'Add ingredient':'Add to '+FS.meal)+'</h2><div class="field"><input id="fq" placeholder="Search foods" value="'+esc(FS.q)+'" autocomplete="off"></div><div id="fsug">'+sugHTML()+'</div><div id="fres">'+foodResultsHTML()+'</div>';
+function renderAddFood(){ let h='<h2>'+(FS.mode==='recipe'?'Add ingredient':'Add to '+FS.meal)+'</h2><div class="field stickyq"><input id="fq" placeholder="Search foods" value="'+esc(FS.q)+'" autocomplete="off"></div><div id="fsug">'+sugHTML()+'</div><div id="fres">'+foodResultsHTML()+'</div>';
   if(FS.mode!=='recipe') h+='<button class="btn ghost full" style="margin-top:12px" data-act="quickAdd">+ Quick add calories</button>';
-  openSheet(h); const q=$('fq'); if(q) setTimeout(()=>q.focus(),200); }
+  openSheet(h,true); }
 function usualFoods(meal){ const cnt={}; Object.values(S.food).forEach(L=>(L||[]).forEach(e=>{ if(e.fid&&e.meal===meal) cnt[e.fid]=(cnt[e.fid]||0)+1; }));
   return Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a]).map(id=>S.foods[id]).filter(Boolean).concat(S.recent.map(id=>S.foods[id]).filter(Boolean)).filter((f,i,a)=>a.findIndex(z=>z.id===f.id)===i); }
 function sugHTML(){ const q=FS.q.toLowerCase(), hist=S.searchHist.filter(s=>!q||s.toLowerCase().startsWith(q)&&s.toLowerCase()!==q).slice(0,6), usual=usualFoods(FS.meal).filter(f=>!q||f.name.toLowerCase().includes(q)).slice(0,5);
@@ -2076,7 +2088,7 @@ Object.assign(ACT,{
 });
 
 /* ================= INIT ================= */
-function init(){
+function init(){ if(window.visualViewport){ visualViewport.addEventListener('resize',fitVV); visualViewport.addEventListener('scroll',fitVV); }
   load(); initLib(); if(!S.dash) S.dash=DASH_WIDGETS.map(w=>w[0]); S.dash=S.dash.filter(id=>DASH_WIDGETS.some(w=>w[0]===id)); reconcileStreak(); evalMedals(); save();
   document.addEventListener('click',e=>{ const a=e.target.closest('[data-act]'); if(!a) return; const f=ACT[a.dataset.act]; if(!f) return; if(a.tagName==='A') e.preventDefault(); f(a.dataset,e); });
   document.addEventListener('input',e=>{ const t=e.target;
