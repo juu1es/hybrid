@@ -638,6 +638,9 @@ html,body{height:auto;min-height:100%}
 .tabbar{bottom:calc(-1 * var(--vgap,0px))!important;padding-bottom:max(2px,calc(env(safe-area-inset-bottom) - 22px))!important}
 .tabbar button{height:50px}
 #app{bottom:calc(-1 * var(--vgap,0px));padding-bottom:calc(50px + env(safe-area-inset-bottom) + 20px)}
+/* ---- bottom bar v4: icons right at the bottom edge ---- */
+.tabbar{padding-bottom:0!important}
+.tabbar button{height:48px;justify-content:center;padding-top:2px}
 </style>
 </head>
 <body>
@@ -2646,8 +2649,15 @@ Object.assign(ACT,{
 /* iOS standalone: if the page viewport ends above the physical screen bottom, push the bar down into that gap */
 function fixVGap(){ try{ const sa=window.navigator.standalone||matchMedia('(display-mode: standalone)').matches; if(!sa) return;
   const portrait=innerHeight>innerWidth, sh=portrait?Math.max(screen.height,screen.width):Math.min(screen.height,screen.width);
-  const g=Math.round(sh-innerHeight); document.documentElement.style.setProperty('--vgap',(g>0&&g<=80?g:0)+'px'); }catch(e){} }
+  const g=Math.round(sh-innerHeight); document.documentElement.style.setProperty('--vgap',(g>0&&g<=130?g:0)+'px'); }catch(e){} }
 fixVGap(); addEventListener('resize',fixVGap); addEventListener('orientationchange',()=>setTimeout(fixVGap,300));
+
+/* temporary: show screen measurements once on launch so the bar position can be checked on the phone */
+setTimeout(()=>{ try{ const cs=getComputedStyle(document.documentElement), t=document.createElement('div'); t.style.cssText='position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:999;background:#fff;color:#000;font:700 13px -apple-system,system-ui;padding:12px 14px;border-radius:12px;text-align:center';
+  const p=document.createElement('div'); p.style.cssText='position:fixed;left:0;right:0;bottom:0;height:env(safe-area-inset-bottom)'; document.body.appendChild(p); const sab=p.getBoundingClientRect().height; p.remove();
+  const bar=document.querySelector('.tabbar').getBoundingClientRect();
+  t.textContent='screen '+screen.width+'x'+screen.height+' | view '+innerWidth+'x'+innerHeight+' | safe '+Math.round(sab)+' | gap '+(cs.getPropertyValue('--vgap')||'0')+' | bar '+Math.round(bar.top)+'-'+Math.round(bar.bottom)+' | app '+(navigator.standalone?'home':'browser');
+  document.body.appendChild(t); t.onclick=()=>t.remove(); setTimeout(()=>t.remove(),9000); }catch(e){} },800);
 
 </script>
 </body>
