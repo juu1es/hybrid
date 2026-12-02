@@ -941,7 +941,7 @@ function blank(){ return {
 };}
 let S=null, VER=0;
 // Settings for users who came from the original single-plan app (their history keys depend on this layout).
-const LEGACY_PLAN={start:'2026-10-19',focus:'hybrid',race:'half',raceDate:'2027-04-24',raceName:'',goalSec:6300,liftDays:6,runDays:4,longNow:40};
+const LEGACY_PLAN={start:'2026-10-19',focus:'hybrid',race:'half',raceDate:'2027-04-24',raceName:'',goalSec:6300,liftDays:6,runDays:4,longNow:40,level:'exp',drills:true};
 function load(){
   try{ const raw=localStorage.getItem(LS); if(raw){ const o=JSON.parse(raw), b=blank(); S=Object.assign(b,o);
     for(const k of ['profile','nutri','train','settings','coach','ui','habits','streak']) S[k]=Object.assign(blank()[k], o[k]||{}); } }catch(e){ S=null; }
@@ -955,7 +955,8 @@ function save(){ VER++; try{ localStorage.setItem(LS, JSON.stringify(S)); }catch
 const RACES={'5k':{mi:3.10686,name:'5K',peak:70},'10k':{mi:6.21371,name:'10K',peak:90},'half':{mi:13.1094,name:'Half Marathon',peak:125},'marathon':{mi:26.2188,name:'Marathon',peak:190}};
 const LIFT_SPLITS={3:{0:'FA',2:'FB',4:'FC'},4:{0:'LA',1:'UA',3:'LB',5:'UB'},5:{0:'LA',1:'PA',2:'PlA',3:'LB',5:'UB'},6:{0:'LA',1:'PA',2:'PlA',3:'LB',4:'PB',5:'PlB'}};
 const RUN_SPLITS={2:{2:'q',5:'long'},3:{1:'easy',3:'q',5:'long'},4:{1:'easy',2:'q',4:'easy2',5:'long'},5:{1:'easy',2:'q',3:'easy2',4:'easy',5:'long'}};
-const EXI=id=>{ for(const d in LIFTS){ const x=LIFTS[d].ex.find(e=>e.id===id); if(x) return x; } };
+const EXTRA_EX={hlr:{id:'hlr',name:'Hanging Leg Raise',role:'core',note:'Curl the pelvis up, 2 s down, no swing.'}};
+const EXI=id=>{ for(const d in LIFTS){ const x=LIFTS[d].ex.find(e=>e.id===id); if(x) return x; } return EXTRA_EX[id]; };
 const TPL={
   LA:{...LIFTS[0],short:'Legs A',kind:'legsA'}, PA:{...LIFTS[1],short:'Push A',kind:'push'}, PlA:{...LIFTS[2],short:'Pull A',kind:'pull'},
   LB:{...LIFTS[3],short:'Legs B',kind:'legsB'}, PB:{...LIFTS[4],short:'Push B',kind:'push'}, PlB:{...LIFTS[5],short:'Pull B',kind:'pull'},
@@ -1024,7 +1025,7 @@ function jumpScheme(week){ const j=jumpSchemeBoth(week); if(liftGoal()!=='pow'||
 let LIFT_DOWS=[], RUN_DOWS=[], MONTHS=[];
 const SEQ={lift:[],run:[]}, FIXED={lift:[],run:[]}, SESS={};
 function nextMonday(){ const d=new Date(), m=(d.getDay()+6)%7; d.setDate(d.getDate()+(m<=2?-m:7-m)); return ymd(d); }
-function defaultPlan(){ return {start:nextMonday(),focus:'hybrid',liftGoal:'both',race:'none',raceDate:'',raceName:'',goalSec:0,liftDays:4,runDays:3,longNow:40}; }
+function defaultPlan(){ return {start:nextMonday(),focus:'hybrid',liftGoal:'both',race:'none',raceDate:'',raceName:'',goalSec:0,liftDays:4,runDays:3,longNow:40,level:'some',drills:false}; }
 function hasRace(P){ P=P||PLAN; return P.focus!=='lift' && !!RACES[P.race] && !!P.raceDate; }
 function racePaces(P){ if(!hasRace(P)||!(P.goalSec>0)) return null; const D=RACES[P.race].mi, pc=d=>P.goalSec*Math.pow(d/D,1.06)/d;
   const hm=pc(13.1094); return {race:P.goalSec/D,k5:pc(3.10686),k10:pc(6.21371),hm,easy:hm*1.22,easy2:hm*1.32}; }
@@ -1071,6 +1072,7 @@ function runContent(w, role, taper){
   const P=PLAN, pc=racePaces(P), dl=DELOADS.includes(w), ph=phaseOf(w), N=BUILD_WEEKS, R=RACES[P.race], race=hasRace(P);
   const peak=race?R.peak:90, L0=Math.min(Math.max(+P.longNow||40,20),peak), pk=Math.max(2,N-1);
   let long = taper ? peak*0.55 : w<pk ? L0+(peak-L0)*(w-1)/(pk-1) : w===pk ? peak : peak*0.8;
+  if(!taper) long=Math.min(long, L0*Math.pow(1.1,w-1));
   if(dl) long*=0.75; long=Math.max(20,Math.round(long/5)*5);
   let easy=Math.max(20,Math.min(50,Math.round((long*0.35+12)/5)*5)); if(role==='easy2') easy=Math.max(20,easy-5);
   const EZ=pc?'Zone 2 · '+prg(pc.easy,pc.easy2):'Zone 2, conversational (RPE 3–4)', at=(k,a,b)=>pc?prg(pc[k]*a,pc[k]*b):'', j=(...p)=>p.filter(Boolean).join(' · ');
@@ -1083,6 +1085,7 @@ function runContent(w, role, taper){
   if(taper) return {t:'Sharpener — 2×1 mi @ goal pace + 4 strides',d:pc?mmss(pc.race)+'/mi · 3 min jog between.':'3 min jog between.'};
   if(dl) return {t:'DELOAD Easy — '+easy+' min + 4 strides',d:'Strides only.'};
   const k=w-PHASES[ph-1].from;
+  if(L0<=30&&ph<=2) return {t:'Easy Run — '+easy+' min + 6×20 s strides',d:j(EZ,'building your aerobic base first')};
   if(ph===1) return {t:'Easy Run — '+easy+' min + 6×20 s strides',d:j(EZ,'strides to ~90%, walk back')};
   if(ph===2) return {t:k%2?'Fartlek — 5×3 min hard / 2 min jog':'Fartlek — 6×2 min hard / 2 min jog',d:j('~10K effort',at('k10',.99,1.03))};
   if(ph===3){ const o=[['Tempo — 2×10 min @ threshold','3 min jog between'],['Cruise Intervals — 4×1 mi @ threshold','2 min jog between'],['Tempo — 3×10 min @ threshold','2–3 min jog between'],['Tempo — 2×15 min @ threshold','3 min jog between']][k%4];
@@ -1576,7 +1579,7 @@ let OB=null;
 function obSteps(){ const P=S.profile, L=OB.plan, m=OB.mode, s=[];
   if(m==='all'||m==='nutri'){ s.push('sex','age','height','weight','activity','goal'); if(P.goal==='lose'||P.goal==='gain') s.push('target','rate'); s.push('diet','protein','weighday'); }
   if(m==='all'||m==='plan'){ s.push('focus'); if(L.focus!=='lift'){ s.push('race'); if(RACES[L.race]) s.push('raceDate','goalTime'); }
-    if(L.focus!=='run') s.push('liftGoal','liftDays'); if(L.focus!=='lift') s.push('runDays','longNow'); }
+    if(L.focus!=='run') s.push('liftGoal','level','liftDays'); if(L.focus!=='lift') s.push('runDays','longNow'); }
   s.push('result'); return s; }
 function goalsOf(P){ return P.goals&&P.goals.length?P.goals:(P.goal==='recomp'?['lose','gain']:[P.goal||'gain']); }
 function setGoals(P,G){ P.goals=G; const lg=G.length===1&&(G[0]==='lose'||G[0]==='gain');
@@ -1613,6 +1616,7 @@ function renderOnboard(){
   if(st==='goalTime'){ q='Goal time'; const g=+L.goalSec||0;
     body='<div class="grid3">'+obNum('obGH',g?Math.floor(g/3600):'','h','1')+obNum('obGM',g?Math.floor(g%3600/60):'','m','45')+obNum('obGS',g?g%60:'','s','00')+'</div><div class="tiny dim" style="margin-top:10px">Blank = effort-based paces</div>'; }
   if(st==='liftGoal'){ q='Lifting goal'; body=LIFT_GOALS.map(([v,l,sub,ic])=>obOpt('p.liftGoal',v,l,sub,ic)).join(''); next=false; }
+  if(st==='level'){ q='Lifting experience'; body=obOpt('p.level','new','New','under 1 year of consistent lifting','')+obOpt('p.level','some','Some','1–3 years','')+obOpt('p.level','exp','Experienced','3+ years','')+'<div class="small muted" style="margin-top:10px">Sets volume, effort and rep ranges to where you are now.</div>'; next=false; }
   if(st==='liftDays'){ q='Lift days / week'; const nm=SPLIT_NAMES[L.liftGoal||'both']; body=[3,4,5,6].map(n=>obOpt('p.liftDays',n,String(n),nm[n],'')).join(''); next=false; }
   if(st==='runDays'){ q='Run days / week'; body=obGrid('p.runDays',[[2,'2'],[3,'3'],[4,'4'],[5,'5']]); next=false; }
   if(st==='longNow'){ q='Longest recent run'; body=obGrid('p.longNow',[[20,'20 min'],[30,'30 min'],[45,'45 min'],[60,'1 hr'],[90,'1.5 hr'],[120,'2 hr+']]); next=false; }
@@ -2452,7 +2456,7 @@ function renderMe(){
 /* ================= WORKOUT LOGGER ================= */
 function renderWorkout(keep){ const A=S.active; if(!A){ $('overlay').classList.remove('open'); return; } const ov=$('overlay'), sy=ov.scrollTop, s=SESS[A.id], L=liftOf(s), kind=L.kind||'upper';
   let h='<header class="appbar"><div class="wrap"><button class="hbtn" data-act="minWorkout">⌄</button><h1>'+esc(sTitle(s))+'<div class="sub"><span id="wTimer">'+mmss((Date.now()-A.start)/1000)+'</span>'+(DELOADS.includes(s.week)?' · easy week':'')+'</div></h1><button class="hbtn" data-act="finishWorkout">✓</button></div></header><div class="wrap">';
-  h+='<details class="fold" data-fold="prep"'+(A.openPrep?' open':'')+'><summary>Warm-up</summary>'+bullets((LIFT_PREP[kind]||LIFT_PREP.upper).concat(MOVE[kind]||MOVE.upper))+'</details>';
+  h+='<details class="fold" data-fold="prep"'+(A.openPrep?' open':'')+'><summary>Warm-up</summary>'+bullets((LIFT_PREP[kind]||LIFT_PREP.upper).concat(PLAN.drills===false?[]:(MOVE[kind]||MOVE.upper)))+'</details>';
   wList().forEach((e,i)=>{ h+=exCard7(e,i,s); });
   h+='<details class="fold" data-fold="cool"'+(A.openCool?' open':'')+'><summary>Cool-down</summary>'+bullets(LIFT_COOL[kind]||LIFT_COOL.upper)+'</details>';
   h+='<button class="btn ghost full" style="margin-top:14px" data-act="wAddEx">+ Add exercise</button><button class="btn full" style="margin-top:10px" data-act="finishWorkout">Finish workout</button><div class="row" style="margin-top:8px"><button class="btn ghost grow" data-act="skipSession" data-id="'+A.id+'">Skip</button><button class="btn ghost grow" data-act="discardWorkout">Discard</button></div></div>';
@@ -2568,6 +2572,29 @@ function init(){
   if(!S.obLater&&!S.active&&(!S.nutri.setup||!S.plan)) startOnboard(!S.nutri.setup&&!S.plan?'all':!S.plan?'plan':'nutri');
 }
 if(typeof document!=='undefined'&&$('app')) init();
+
+/* ================= TRAINING LEVEL (science-based starting point) =================
+   New lifters: fewer hard sets (~10/muscle/week is enough to grow early on), 1 more rep in reserve,
+   no sets under 5 reps while technique is learned, assisted/cable versions instead of weighted bodyweight moves.
+   Experienced lifters chasing size: +1 set on isolation work (volume dose-response).
+   Plans saved without a level (the original owner plan) are left exactly as they were. */
+function lvl(){ return PLAN&&PLAN.level; }
+function clampReps(r){ return String(r).replace(/\d+/g,n=>String(Math.max(5,+n))).replace(/\b(\d+)-\1\b/g,'$1'); }
+function scheme(role, week){
+  const g=liftGoal(), p=phaseOf(week);
+  let sc=(g==='both'||!GOAL_SCHEMES[g]||DELOADS.includes(week)||p>=6)?schemeBoth(role,week):GOAL_SCHEMES[g][p][role];
+  const L=lvl(); if(!sc||!L||DELOADS.includes(week)) return sc; sc={...sc};
+  if(L==='new'){ sc.s=Math.max(2,sc.s-1); sc.r=clampReps(sc.r).replace(/ top set → (\d+(?:-\d+)?) back-offs/,''); sc.rir=String(sc.rir).replace(/\d+/g,n=>String(Math.min(4,+n+1))); }
+  if(L==='exp'&&(g==='hyp'||g==='end')&&role==='iso') sc.s+=1;
+  return sc; }
+function jumpScheme(week){ const j=jumpSchemeBoth(week); if(lvl()==='new') return {...j,s:Math.min(3,j.s),r:'3',note:'Sub-maximal: learn soft, quiet landings first.'};
+  if(liftGoal()!=='pow'||DELOADS.includes(week)||phaseOf(week)>=6) return j; const p=phaseOf(week); return {...j,s:p<=2?4:5,r:p>=4?'2-3':'3'}; }
+const NEW_SWAP={wpu:'latpd',whlr:'hlr',wdecl:'cabcr'};
+const _liftOfNew=new WeakMap();
+function liftOf(s){ const L=s.L||{title:s.title||'Lift',short:s.title||'Lift',kind:'upper',ex:[]}; if(lvl()!=='new'||!L.ex) return L;
+  if(_liftOfNew.has(L)) return _liftOfNew.get(L);
+  const seen=new Set(), ex=L.ex.map(e=>{ const to=NEW_SWAP[e.id]; return to&&EXI(to)?{...EXI(to),role:e.role}:e; }).filter(e=>!seen.has(e.id)&&seen.add(e.id));
+  const out={...L,ex}; _liftOfNew.set(L,out); return out; }
 
 </script>
 </body>
