@@ -609,6 +609,13 @@ tr.done td{color:#E8394F}
 .feel button.on{border-color:var(--gold);color:#fff;background:rgba(200,16,46,.15);transform:none}
 .tile .tk{font-size:10.5px;font-weight:800;letter-spacing:2.5px;text-transform:uppercase;color:#666}
 .tile{min-height:128px}.tile .tt{font-size:19px;margin-top:6px}
+/* ---- fixed shell: content scrolls inside #app, bottom bar never moves, no scroll indicators ---- */
+html,body{height:100%;overflow:hidden;overscroll-behavior:none;position:fixed;inset:0;width:100%}
+body{padding-bottom:0!important}
+#app{position:fixed;top:0;left:0;right:0;bottom:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding-bottom:calc(var(--tabh) + env(safe-area-inset-bottom) + 24px)}
+.tabbar{position:fixed!important;bottom:0!important;transform:translateZ(0);z-index:50}
+#app,#overlay,#sheet .pane,.ws,.chips,html,body{scrollbar-width:none;-ms-overflow-style:none}
+#app::-webkit-scrollbar,#overlay::-webkit-scrollbar,#sheet .pane::-webkit-scrollbar,html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{display:none;width:0;height:0;background:transparent}
 </style>
 </head>
 <body>
@@ -2146,7 +2153,7 @@ function renderMe(){
 
 /* ================= ACTIONS ================= */
 Object.assign(ACT,{
-  tab:d=>{ UI.tab=d.t; if(d.t!=='me') UI.me=null; window.scrollTo(0,0); render(); }, closeSheet:()=>closeSheet(),
+  tab:d=>{ UI.tab=d.t; if(d.t!=='me') UI.me=null; ($('app').scrollTop=0); render(); }, closeSheet:()=>closeSheet(),
   goProg:()=>{ UI.tab='prog'; UI.prog='overview'; render(); },
   editDash:()=>openSheet('<h2>Home layout</h2>'+DASH_WIDGETS.map(([id,l])=>{ const on=S.dash.includes(id), i=S.dash.indexOf(id); return '<div class="li"><div class="grow"><div class="nm">'+l+'</div></div>'+(on?'<button class="hbtn" style="background:var(--panel2);border-color:var(--border)" data-act="dashUp" data-id="'+id+'" '+(i<=0?'disabled':'')+'>↑</button>':'')+'<button class="btn sm '+(on?'':'ghost')+'" data-act="dashToggle" data-id="'+id+'">'+(on?'On':'Off')+'</button></div>'; }).join('')),
   dashToggle:d=>{ const k=S.dash.indexOf(d.id); if(k>=0) S.dash.splice(k,1); else S.dash.push(d.id); save(); ACT.editDash(); LAST_TAB=null; render(); },
@@ -2538,10 +2545,10 @@ function openCheckin(){ const w=S.weights[todayStr()];
 
 /* ================= ACTIONS ================= */
 Object.assign(ACT,{
-  tab:d=>{ UI.tab=d.t; UI.me=null; UI.wkOff=0; window.scrollTo(0,0); render(); },
-  openSettings:()=>{ UI.tab='me'; UI.me=null; window.scrollTo(0,0); render(); },
+  tab:d=>{ UI.tab=d.t; UI.me=null; UI.wkOff=0; ($('app').scrollTop=0); render(); },
+  openSettings:()=>{ UI.tab='me'; UI.me=null; ($('app').scrollTop=0); render(); },
   openCoach:()=>{ UI.tab='me'; UI.me='coach'; render(); }, meBack:()=>{ UI.me=null; render(); },
-  goWeight:()=>{ UI.tab='prog'; UI.prog='weight'; window.scrollTo(0,0); render(); },
+  goWeight:()=>{ UI.tab='prog'; UI.prog='weight'; ($('app').scrollTop=0); render(); },
   progView:d=>{ UI.prog=d.v; render(); }, eatRange:d=>{ UI.eatRange=+d.v; render(); },
   feel:(d,e)=>{ $('rRpe').value=d.v; document.querySelectorAll('.feel button').forEach(b=>b.classList.toggle('on',b.dataset.v===d.v)); },
   saveRun:d=>{ const mi=parseFloat($('rMi').value)||0, sec=runSecs(), date=$('rDate').value||todayStr(); S.train.done[d.id]={date,track:'run',title:sFull(SESS[d.id]),mi:mi||null,sec:sec||null,rpe:$('rRpe').value||null,note:$('rNote').value||'',end:Date.now()};
