@@ -634,6 +634,10 @@ html,body{height:auto;min-height:100%}
 .shtop{position:sticky;top:-14px;z-index:6;margin:-14px -16px 6px;padding:10px 16px 4px;background:#0A0A0A;display:flex;justify-content:center;align-items:center;min-height:40px}
 .shtop .grab{margin:0}
 .shx{position:absolute;right:10px;top:6px;width:36px;height:36px;border-radius:50%;border:1px solid #222;background:#151515;color:#fff;font-size:16px;font-weight:700;line-height:1}
+/* ---- bottom bar v3: lower + compact; --vgap fixes iOS home-screen apps whose viewport stops short of the screen ---- */
+.tabbar{bottom:calc(-1 * var(--vgap,0px))!important;padding-bottom:max(2px,calc(env(safe-area-inset-bottom) - 22px))!important}
+.tabbar button{height:50px}
+#app{bottom:calc(-1 * var(--vgap,0px));padding-bottom:calc(50px + env(safe-area-inset-bottom) + 20px)}
 </style>
 </head>
 <body>
@@ -2638,6 +2642,12 @@ Object.assign(ACT,{
   document.addEventListener('touchend',()=>{ if(!p) return; p.style.transition='transform .2s'; if(dy>90) closeSheet(); else p.style.transform=''; p=null; y0=null; },{passive:true});
   document.addEventListener('keydown',e=>{ if(e.key!=='Escape') return; if($('sheet').classList.contains('open')) closeSheet(); else if($('overlay').classList.contains('open')){ if(S.active) ACT.wExitKeep(); else if(typeof OB==='undefined'||!OB) ACT.closeOverlay(); } });
 })();
+
+/* iOS standalone: if the page viewport ends above the physical screen bottom, push the bar down into that gap */
+function fixVGap(){ try{ const sa=window.navigator.standalone||matchMedia('(display-mode: standalone)').matches; if(!sa) return;
+  const portrait=innerHeight>innerWidth, sh=portrait?Math.max(screen.height,screen.width):Math.min(screen.height,screen.width);
+  const g=Math.round(sh-innerHeight); document.documentElement.style.setProperty('--vgap',(g>0&&g<=80?g:0)+'px'); }catch(e){} }
+fixVGap(); addEventListener('resize',fixVGap); addEventListener('orientationchange',()=>setTimeout(fixVGap,300));
 
 </script>
 </body>
