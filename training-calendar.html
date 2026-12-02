@@ -2646,8 +2646,15 @@ Object.assign(ACT,{
 /* iOS standalone: if the page viewport ends above the physical screen bottom, push the bar down into that gap */
 function fixVGap(){ try{ const sa=window.navigator.standalone||matchMedia('(display-mode: standalone)').matches; if(!sa) return;
   const portrait=innerHeight>innerWidth, sh=portrait?Math.max(screen.height,screen.width):Math.min(screen.height,screen.width);
-  const g=Math.round(sh-innerHeight); document.documentElement.style.setProperty('--vgap',(g>0&&g<=80?g:0)+'px'); }catch(e){} }
+  const g=Math.round(sh-innerHeight); document.documentElement.style.setProperty('--vgap',0+'px'); }catch(e){} }
 fixVGap(); addEventListener('resize',fixVGap); addEventListener('orientationchange',()=>setTimeout(fixVGap,300));
+
+
+/* temporary: measure viewport units once on launch (iOS home-screen gap investigation) */
+setTimeout(()=>{ try{ const m=v=>{ const d=document.createElement('div'); d.style.cssText='position:fixed;top:0;left:0;width:1px;height:'+v; document.body.appendChild(d); const h=Math.round(d.getBoundingClientRect().height); d.remove(); return h; };
+  const t=document.createElement('div'); t.style.cssText='position:fixed;left:50%;top:40%;transform:translate(-50%,-50%);z-index:999;background:#fff;color:#000;font:700 13px -apple-system,system-ui;padding:12px 14px;border-radius:12px;text-align:center;max-width:90vw';
+  t.textContent='scr '+screen.height+' in '+innerHeight+' cl '+document.documentElement.clientHeight+' vv '+Math.round(visualViewport?visualViewport.height:0)+' vh '+m('100vh')+' lvh '+m('100lvh')+' dvh '+m('100dvh')+' top '+m('env(safe-area-inset-top)')+' bot '+m('env(safe-area-inset-bottom)')+' '+(navigator.standalone?'home':'web');
+  document.body.appendChild(t); t.onclick=()=>t.remove(); setTimeout(()=>t.remove(),12000); }catch(e){} },800);
 
 </script>
 </body>
