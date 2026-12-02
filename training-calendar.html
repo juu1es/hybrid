@@ -616,6 +616,18 @@ body{padding-bottom:0!important}
 .tabbar{position:fixed!important;bottom:0!important;transform:translateZ(0);z-index:50}
 #app,#overlay,#sheet .pane,.ws,.chips,html,body{scrollbar-width:none;-ms-overflow-style:none}
 #app::-webkit-scrollbar,#overlay::-webkit-scrollbar,#sheet .pane::-webkit-scrollbar,html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{display:none;width:0;height:0;background:transparent}
+/* ---- setup: Next always visible at the bottom, no scrolling ---- */
+.ob{min-height:100vh;min-height:100dvh;padding-bottom:0}
+.obbody{padding-top:18px;padding-bottom:110px}
+.obq{font-size:24px;margin-bottom:14px;letter-spacing:1px}
+.obo{padding:12px 14px;margin-bottom:8px}
+.obfoot{position:sticky;bottom:0;margin:0 -18px;padding:14px 18px calc(env(safe-area-inset-bottom) + 16px);background:linear-gradient(rgba(0,0,0,0),#000 28%);z-index:5}
+/* ---- bottom bar flush to the screen edge ---- */
+html,body{height:auto;min-height:100%}
+.tabbar{bottom:0!important;padding-bottom:max(4px,calc(env(safe-area-inset-bottom) - 14px))!important;border-radius:0!important;left:0!important;right:0!important;margin:0!important}
+.tabbar button{height:56px}
+.tabbar::after{content:'';position:absolute;left:0;right:0;top:100%;height:120px;background:#000}
+#app{padding-bottom:calc(56px + env(safe-area-inset-bottom) + 24px)}
 </style>
 </head>
 <body>
@@ -1640,7 +1652,7 @@ function renderOnboard(){
   const pct=(OB.k+1)/steps.length*100, first=!S.nutri.setup&&!S.plan;
   $('overlay').innerHTML='<div class="ob"><div class="obtop"><button class="hbtn ghostb" data-act="obBack" '+(OB.k===0?'style="visibility:hidden"':'')+'>‹</button><div class="obbar"><div style="width:'+pct+'%"></div></div><button class="hbtn ghostb" data-act="obSkip">'+(first?'Later':'✕')+'</button></div>'+
     '<div class="obbody" key="'+st+'"><h1 class="obq">'+q+'</h1>'+body+'</div>'+
-    '<div class="obfoot">'+(st==='result'?'<button class="btn full" data-act="obFinish">Let\'s go</button>':next?'<button class="btn full" data-act="obNext">Next</button>':'')+'</div></div>';
+    '<div class="obfoot">'+(st==='result'?'<button class="btn full" data-act="obFinish">Let\'s go</button>':'<button class="btn full" data-act="obNext">Next</button>')+'</div></div>';
   const inp=$('overlay').querySelector('input'); if(inp&&inp.type!=='date') setTimeout(()=>inp.focus(),250);
   animateIn($('overlay'));
 }
@@ -2234,9 +2246,9 @@ Object.assign(ACT,{
   openCoach:()=>{ UI.me='coach'; render(); }, meBack:()=>{ UI.me=null; render(); },
   coachSend, newChat:()=>{ if(S.coach.msgs.length&&!confirm('Start a new conversation?')) return; S.coach.msgs=[]; S.coach.actions={}; COACH_ERR=''; save(); render(); },
   editPlan:()=>startOnboard('plan'), openSetup:()=>openSetup(),
-  obPick:d=>{ const v=isNaN(+d.v)?d.v:+d.v; if(d.k.startsWith('p.')) OB.plan[d.k.slice(2)]=v; else S.profile[d.k]=v; save(); renderOnboard(); setTimeout(()=>{ if(OB){ OB.k=Math.min(OB.k+1,obSteps().length-1); renderOnboard(); } },220); },
+  obPick:d=>{ const v=isNaN(+d.v)?d.v:+d.v; if(d.k.startsWith('p.')) OB.plan[d.k.slice(2)]=v; else S.profile[d.k]=v; save(); const sc=$('overlay').scrollTop; renderOnboard(); $('overlay').scrollTop=sc; },
   obGoal:d=>{ const P=S.profile, G=goalsOf(P).slice(), k=G.indexOf(d.v); if(k>=0) G.splice(k,1); else G.push(d.v); if(!G.length) return; setGoals(P,G); save(); renderOnboard(); },
-  obNext:()=>{ if(!obRead()) return toast('Check that answer'); save(); OB.k=Math.min(OB.k+1,obSteps().length-1); renderOnboard(); },
+  obNext:()=>{ const opts=$('overlay').querySelectorAll('.obbody .obo'); if(opts.length&&!$('overlay').querySelector('.obbody .obo.on')) return toast('Pick one to continue'); if(!obRead()) return toast('Check that answer'); save(); OB.k=Math.min(OB.k+1,obSteps().length-1); renderOnboard(); },
   obBack:()=>{ obRead(); OB.k=Math.max(0,OB.k-1); renderOnboard(); },
   obSkip:()=>{ OB=null; S.obLater=true; save(); $('overlay').classList.remove('open'); render(); },
   obFinish:()=>{ const P=S.profile, m=OB.mode;
