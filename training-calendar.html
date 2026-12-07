@@ -1062,7 +1062,7 @@ function hasRace(P){ P=P||PLAN; return P.focus!=='lift' && !!RACES[P.race] && !!
    Races / all-out efforts use the race equation directly; workouts use the pace of the hard parts at the effort the
    workout targets (threshold ≈ 60-min race effort, 10K, 5K, goal pace); steady runs use whole-run pace at a %VO2max
    inferred from how it felt. Scores are weighted by reliability and recency (28-day half-life), outliers (>12% from the
-   weighted median) are dropped, and the estimate starts from the goal and is taken over by real runs.
+   weighted median) are dropped, and the goal is used only until the first scored run.
    Training paces come from the CURRENT estimate; goal pace stays fixed. */
 var FIT=null, _fitKey='g';
 function vo2At(v){ return -4.60+0.182258*v+0.000104*v*v; }                                  // ml/kg/min at v m/min
@@ -1086,7 +1086,7 @@ function scoreRun(r){ const k=runKind(r.title), fe=+r.rpe||0, ok=r.mi>=1&&r.sec>
 function fitnessAt(asOf){ const goal=goalVdot(), from=addDays(asOf,-70); let xs=[];
   runRecords().forEach(r=>{ if(!r.date||r.date>asOf||r.date<from) return; const s=scoreRun(r); if(!s) return; xs.push({...s,w:s.w*Math.pow(0.5,daysBetween(r.date,asOf)/28),date:r.date,r}); });
   if(xs.length>=3){ const so=xs.slice().sort((a,b)=>a.v-b.v), half=so.reduce((a,x)=>a+x.w,0)/2; let acc=0, med=so[0].v; for(const x of so){ acc+=x.w; if(acc>=half){ med=x.v; break; } } xs=xs.filter(x=>Math.abs(x.v-med)/med<=0.12); }
-  const sw=xs.reduce((a,x)=>a+x.w,0), w0=goal?1:0; if(!sw&&!goal) return null;
+  const sw=xs.reduce((a,x)=>a+x.w,0), w0=sw?0:(goal?1:0); if(!sw&&!goal) return null; /* goal is only a placeholder until real runs exist — it never biases measured fitness */
   return {vdot:(xs.reduce((a,x)=>a+x.w*x.v,0)+w0*(goal||0))/(sw+w0),W:sw,n:xs.length,goal,used:xs}; }
 function computeFitness(){ const t=todayStr(), F=fitnessAt(t); if(!F){ FIT=null; return null; }
   const prev=fitnessAt(addDays(t,-28)); F.trend=prev&&prev.n?F.vdot-prev.vdot:null; F.conf=!F.n?'none':F.W<1.5?'low':F.W<4?'medium':'high';
@@ -2437,8 +2437,7 @@ function renderRun(){ const sc=schedule(), nr=sc.run.next, T=todayIdx(), runs=ru
   if(hasRace()){ const dl=Math.max(0,RACE_IDX-T), rp=racePredict(), G=PLAN.goalSec;
     h+='<div class="card accent"><div class="row">'+ring(Math.max(0,T)/RACE_IDX,96,9,'<div class="rv" style="font-size:24px" data-count="'+dl+'">'+dl+'</div><div class="rl">days</div>')+
       '<div class="grow"><div class="ttl">'+esc(PLAN.raceName||RACES[PLAN.race].name)+'</div><div class="small muted">'+fmtDate(PLAN.raceDate,{weekday:'short',month:'short',day:'numeric'})+'</div>'+
-      '<div class="chips">'+(G?'<span class="chip red">Goal '+mmss(G)+'</span>':'')+(rp?'<span class="chip">Est. '+mmss(rp.t)+'</span>':'')+'</div></div></div></div>'; }
-  h+=fitnessCard();
+      '<div class="chips"><span class="chip red" data-act="editGoal" style="cursor:pointer">'+(G?'Goal '+mmss(G):'Set goal')+' ›</span>'+(rp?'<span class="chip">Est. '+mmss(rp.t)+'</span>':'')+'</div></div></div></div>'; }
   if(nr){ const s=SESS[nr.id], mins=runMins(s), pc=runPace(s);
     h+='<div class="card"><div class="row"><div class="grow"><div class="ttl" style="font-size:20px">'+esc(runName(s))+'</div><div class="small muted">'+fmtDate(ymd(dateOf(nr.idx)),{weekday:'long'})+'</div></div></div>'+
       '<div class="grid2" style="margin-top:10px">'+(mins?bigStat('',mins,'min'):'')+(pc?bigStat('',pc,'per mile'):'')+'</div>'+
@@ -2459,7 +2458,7 @@ function renderFood(){ const ds=UI.foodDate||todayStr(), isT=ds===todayStr(), N=
   MEALS.forEach(m=>{ const es=list.filter(e=>e.meal===m), mt=es.reduce((a,e)=>a+entryNut(e).kcal,0);
     h+='<div class="meal"><div class="mh" data-act="addFood" data-meal="'+m+'"><b class="grow">'+m+'</b>'+(es.length?'<span class="dim">'+r0(mt)+'</span>':'')+'<span class="plus">＋</span></div>'+
       es.map(e=>{ const n=entryNut(e); return '<div class="fe" data-act="editEntry" data-id="'+e.id+'"><div class="grow"><div class="nm">'+esc(e.name)+'</div><div class="ds">P '+r0(n.p)+' · C '+r0(n.c)+' · F '+r0(n.f)+'</div></div><div class="kc">'+r0(n.kcal)+'</div></div>'; }).join('')+'</div>'; });
-  h+='<button class="btn ghost full" style="margin-top:12px" data-act="openRecipes">My Recipes</button>';
+  h+='<div class="grid2" style="margin-top:12px"><button class="btn ghost" data-act="myFoodsPage">My Foods</button><button class="btn ghost" data-act="recipesPage">Recipes</button></div>';
   return h+'</div>'; }
 
 /* ================= PROGRESS ================= */
@@ -2700,7 +2699,7 @@ fixVGap(); addEventListener('resize',fixVGap); addEventListener('orientationchan
 
 
 
-/* ================= NUTRITION v12: macros in results, units, My Recipes (saved items + recipes) ================= */
+/* ================= NUTRITION v12: macros in results, units, My Foods + Recipes ================= */
 /* (function declarations / var only: init() above runs before this block executes) */
 function myItems(){ return S.myItems||(S.myItems=[]); }
 function macroLine(n,g){ const m=g/100; return r0(n.kcal*m)+' kcal · P '+r0(n.p*m)+' · C '+r0(n.c*m)+' · F '+r0(n.f*m); }
@@ -2727,9 +2726,8 @@ function resRow(f){ const n=f.per100, sv=(f.servings&&f.servings[0])||{label:'10
 function myFoodsMatching(q){ q=(q||'').toLowerCase();
   const it=myItems().filter(i=>!q||i.name.toLowerCase().includes(q)).map(itemFood), rc=(FS.mode==='recipe'?[]:S.recipes.filter(r=>!q||r.name.toLowerCase().includes(q)).map(recipeFood));
   it.concat(rc).forEach(f=>{ S.foods[f.id]=f; }); return it.concat(rc); }
-function sugHTML(){ const q=FS.q.toLowerCase(), hist=S.searchHist.filter(s=>!q||s.toLowerCase().startsWith(q)&&s.toLowerCase()!==q).slice(0,6), usual=usualFoods(FS.meal).filter(f=>!q||f.name.toLowerCase().includes(q)).slice(0,5), mine=myFoodsMatching(q).slice(0,q?6:4);
+function sugHTML(){ const q=FS.q.toLowerCase(), hist=S.searchHist.filter(s=>!q||s.toLowerCase().startsWith(q)&&s.toLowerCase()!==q).slice(0,6), usual=usualFoods(FS.meal).filter(f=>!q||f.name.toLowerCase().includes(q)).slice(0,5);
   let h=''; if(hist.length) h+='<div class="sug">'+hist.map(s=>'<button data-act="useHist" data-q="'+esc(s)+'">'+esc(s)+'<span class="x" data-act="delHist" data-q="'+esc(s)+'">✕</span></button>').join('')+'</div>';
-  if(mine.length) h+='<div class="lbl">My Recipes</div>'+mine.map(resRow).join('');
   if(usual.length&&!FS.results.length) h+='<div class="lbl">Usual for '+(FS.meal||'').toLowerCase()+'</div>'+usual.map(resRow).join(''); return h; }
 
 /* ---- units: the food's own servings + weight + volume (volume uses the food's cup/tbsp weight when known, else ~water) ---- */
@@ -2758,36 +2756,56 @@ function renderPick(){ const {f,si,qty,entry}=FS.pick, U=unitsFor(f), u=U[si]||U
     '<div class="field"><label>Unit</label><div class="opts">'+U.map((x,k)=>x.std?'':chip(x,k)).join('')+'</div><div class="opts" style="margin-top:6px">'+U.map((x,k)=>x.std&&!x.vol?chip(x,k):'').join('')+'</div><div class="opts" style="margin-top:6px">'+U.map((x,k)=>x.vol?chip(x,k):'').join('')+'</div>'+
     (U.some(x=>x.vol&&x.ap)?'<div class="tiny dim" style="margin-top:4px">Cups/spoons ≈ water weight for this food</div>':'')+'</div>'+
     '<button class="btn full" style="margin-top:14px" data-act="logPick">'+(FS.mode==='recipe'?'Add ingredient':entry?'Save':'Log food')+'</button>'+
-    (FS.mode==='recipe'||f.src==='mine'?'':'<button class="btn ghost full" style="margin-top:8px" data-act="saveToMine">'+(saved?'Saved in My Recipes':'Save to My Recipes')+'</button>')+
+    (FS.mode==='recipe'||f.src==='mine'?'':'<button class="btn ghost full" style="margin-top:8px" data-act="saveToMine">'+(saved?'Saved in My Foods':'Save to My Foods')+'</button>')+
     (entry?'<button class="btn ghost full" style="margin-top:8px" data-act="delEntry" data-id="'+entry.id+'">Delete</button>':''));
   const inp=$('pQty'); if(inp) inp.addEventListener('input',()=>{ const q=parseFloat(inp.value)||0, gg=u.g*q, mm=gg/100; $('pkK').textContent=r0(n.kcal*mm); $('pkP').textContent=r0(n.p*mm); $('pkF').textContent=r0(n.f*mm); $('pkC').textContent=r0(n.c*mm); if($('pkG')) $('pkG').textContent=(u.vol&&u.ap?'≈':'')+r0(gg)+' g'; }); }
 function logEntryV6(f,sv,qty,meal,ds,editId){ const g=sv.g*qty, e={id:editId||uid('e'),name:f.name,brand:f.brand||'',fid:f.id,per100:f.per100,g,qty,svl:sv.label,amt:amtLabel(sv,qty),meal,time:nowHM()};
   S.food[ds]=S.food[ds]||[]; if(editId){ const k=S.food[ds].findIndex(x=>x.id===editId); if(k>=0){ e.time=S.food[ds][k].time; S.food[ds][k]=e; } } else S.food[ds].push(e);
   S.foods[f.id]=f; S.recent=[f.id].concat(S.recent.filter(x=>x!==f.id)).slice(0,40); afterLog(); }
 
-/* ---- My Recipes: quick saved items (per user, stored with their data) + full recipes ---- */
+/* ---- My Foods (quick saved items, per user) and Recipes: separate lists, each searchable, opened from the Food page or from a meal's add sheet ---- */
 function itemFood(it){ const id='my:'+it.id;
   if(it.per100&&it.g>0) return {id,src:'mine',name:it.name,brand:'My item',per100:it.per100,servings:[{label:it.serving||'1 serving',g:it.g}].concat(it.servings||[])};
   return {id,src:'mine',name:it.name,brand:'My item',fixedUnits:true,per100:{kcal:+it.kcal||0,p:+it.p||0,f:+it.f||0,c:+it.c||0},servings:[{label:it.serving||'1 serving',g:100}]}; }
 function itemNut(it){ if(it.per100&&it.g>0){ const m=it.g/100; return {kcal:it.per100.kcal*m,p:it.per100.p*m,f:it.per100.f*m,c:it.per100.c*m}; } return {kcal:+it.kcal||0,p:+it.p||0,f:+it.f||0,c:+it.c||0}; }
-function openRecipes(){ const I=myItems();
-  let h='<h2>My Recipes</h2><div class="grid2" style="margin-top:6px"><button class="btn" data-act="newItem">+ Quick item</button><button class="btn ghost" data-act="newRecipe">+ Recipe</button></div>';
-  h+='<div class="lbl">Saved items</div>'+(I.length?I.map(it=>{ const n=itemNut(it); return '<div class="li"><div class="grow" data-act="logItem" data-id="'+it.id+'" style="cursor:pointer"><div class="nm">'+esc(it.name)+'</div><div class="ds">'+esc(it.serving||'1 serving')+'</div><div class="mline"><b>'+r0(n.kcal)+'</b> kcal<span>P '+r0(n.p)+'</span><span>C '+r0(n.c)+'</span><span>F '+r0(n.f)+'</span></div></div><button class="chip" data-act="editItem" data-id="'+it.id+'">Edit</button><button class="chip red" style="margin-left:6px" data-act="logItem" data-id="'+it.id+'">+</button></div>'; }).join(''):'<div class="small muted" style="padding:10px 2px">Save foods you eat often for one-tap logging</div>');
-  h+='<div class="lbl">Recipes</div>'+(S.recipes.length?S.recipes.map(r=>{ const t=recipeTotals(r), s=r.servings||1; return '<div class="li"><div class="grow" data-act="openRecipe" data-id="'+r.id+'" style="cursor:pointer"><div class="nm">'+esc(r.name)+'</div><div class="ds">'+s+' servings · '+r.items.length+' ingredients</div><div class="mline"><b>'+r0(t.kcal/s)+'</b> kcal<span>P '+r0(t.p/s)+'</span><span>C '+r0(t.c/s)+'</span><span>F '+r0(t.f/s)+'</span></div></div><button class="chip red" data-act="logRecipe" data-id="'+r.id+'">+</button></div>'; }).join(''):'<div class="small muted" style="padding:10px 2px">No recipes yet</div>');
+var LIST_BACK=false;
+function itemRowHTML(it){ const n=itemNut(it); return '<div class="li"><div class="grow" data-act="logItem" data-id="'+it.id+'" style="cursor:pointer"><div class="nm">'+esc(it.name)+'</div><div class="ds">'+esc(it.serving||'1 serving')+'</div><div class="mline"><b>'+r0(n.kcal)+'</b> kcal<span>P '+r0(n.p)+'</span><span>C '+r0(n.c)+'</span><span>F '+r0(n.f)+'</span></div></div><button class="chip" data-act="editItem" data-id="'+it.id+'">Edit</button><button class="chip red" style="margin-left:6px" data-act="logItem" data-id="'+it.id+'">+</button></div>'; }
+function recipeRowHTML(r){ const t=recipeTotals(r), s=r.servings||1; return '<div class="li"><div class="grow" data-act="openRecipe" data-id="'+r.id+'" style="cursor:pointer"><div class="nm">'+esc(r.name)+'</div><div class="ds">'+s+' servings · '+r.items.length+' ingredients</div><div class="mline"><b>'+r0(t.kcal/s)+'</b> kcal<span>P '+r0(t.p/s)+'</span><span>C '+r0(t.c/s)+'</span><span>F '+r0(t.f/s)+'</span></div></div><button class="chip red" data-act="logRecipe" data-id="'+r.id+'">+</button></div>'; }
+function listSheet(title,ph,newBtn,rows,empty){ const dest=FS.mode==='recipe'?'Adding to recipe':FS.meal?'Adding to '+FS.meal:'';
+  openSheet('<h2>'+title+'</h2>'+(dest?'<div class="small muted">'+esc(dest)+'</div>':'')+'<div class="field stickyq"><input id="lq" placeholder="'+ph+'" autocomplete="off"></div>'+newBtn+'<div id="lres"></div>'+(LIST_BACK?'<button class="btn ghost full" style="margin-top:12px" data-act="backSearch">Back to search</button>':''),true);
+  const draw=()=>{ const q=($('lq').value||'').trim().toLowerCase(), R=rows(q); $('lres').innerHTML=R.length?R.join(''):'<div class="small muted" style="padding:12px 2px">'+(q?'No matches':empty)+'</div>'; };
+  $('lq').addEventListener('input',draw); draw(); }
+function openMyFoods(){ listSheet('My Foods','Search my foods','<button class="btn full" style="margin-top:8px" data-act="newItem">+ New food</button>',
+  q=>myItems().filter(i=>!q||i.name.toLowerCase().includes(q)).map(itemRowHTML),'Save foods you eat often for one-tap logging'); }
+function openRecipes(){ listSheet('Recipes','Search recipes',FS.mode==='recipe'?'':'<button class="btn full" style="margin-top:8px" data-act="newRecipe">+ New recipe</button>',
+  q=>S.recipes.filter(r=>!q||r.name.toLowerCase().includes(q)).map(recipeRowHTML),'No recipes yet'); }
+function renderAddFood(){ let h='<h2>'+(FS.mode==='recipe'?'Add ingredient':'Add to '+FS.meal)+'</h2><div class="field stickyq"><input id="fq" placeholder="Search foods" value="'+esc(FS.q)+'" autocomplete="off"></div>'+
+    '<div class="grid2" style="margin-top:8px"><button class="btn ghost" data-act="myFoodsAdd">My Foods</button>'+(FS.mode==='recipe'?'':'<button class="btn ghost" data-act="recipesAdd">Recipes</button>')+'</div>'+
+    '<div id="fsug">'+sugHTML()+'</div><div id="fres">'+foodResultsHTML()+'</div>';
+  if(FS.mode!=='recipe') h+='<button class="btn ghost full" style="margin-top:12px" data-act="quickAdd">+ Quick add calories</button>';
   openSheet(h,true); }
 function renderItemForm(it){ const ex=myItems().some(i=>i.id===it.id), n=itemNut(it), fromFood=!!(it.per100&&it.g>0);
   openSheet('<h2>'+(ex?'Edit item':'Quick item')+'</h2><div class="field"><label>Name</label><input id="miN" placeholder="e.g. Morning oats" value="'+esc(it.name||'')+'"></div><div class="field"><label>Serving</label><input id="miS" placeholder="1 bowl" value="'+esc(it.serving||'1 serving')+'"></div>'+
     (fromFood?'<div class="small muted" style="margin-top:8px">'+macroLine(it.per100,it.g)+'</div>':'<div class="grid2"><div class="field"><label>Calories</label><input id="miK" inputmode="decimal" value="'+(ex?r0(n.kcal):'')+'"></div><div class="field"><label>Protein g</label><input id="miP" inputmode="decimal" value="'+(ex?r0(n.p):'')+'"></div><div class="field"><label>Carbs g</label><input id="miC" inputmode="decimal" value="'+(ex?r0(n.c):'')+'"></div><div class="field"><label>Fat g</label><input id="miF" inputmode="decimal" value="'+(ex?r0(n.f):'')+'"></div></div>')+
-    '<button class="btn full" style="margin-top:14px" data-act="saveItem" data-id="'+it.id+'">Save</button>'+(ex?'<button class="btn ghost full" style="margin-top:8px" data-act="delItem" data-id="'+it.id+'">Delete</button>':'')+'<button class="btn ghost full" style="margin-top:8px" data-act="openRecipes">Back</button>'); }
+    '<button class="btn full" style="margin-top:14px" data-act="saveItem" data-id="'+it.id+'">Save</button>'+(ex?'<button class="btn ghost full" style="margin-top:8px" data-act="delItem" data-id="'+it.id+'">Delete</button>':'')+'<button class="btn ghost full" style="margin-top:8px" data-act="openMyFoods">Back</button>'); }
 var ITEM_DRAFT=null;
 function renderRecipe(){ const t=recipeTotals(RC), sv=RC.servings||1, ex=S.recipes.some(r=>r.id===RC.id);
   openSheet('<h2>'+(ex?'Edit recipe':'New recipe')+'</h2><div class="field"><input id="rcName" placeholder="Recipe name" value="'+esc(RC.name)+'"></div><div class="field"><label>Servings</label><input id="rcServ" inputmode="numeric" value="'+RC.servings+'"></div><div class="lbl">Ingredients</div>'+
     RC.items.map((i,k)=>'<div class="fe"><div class="grow"><div class="nm">'+esc(i.name)+'</div><div class="ds">'+(i.amt&&!/ g$/.test(i.amt)?esc(i.amt)+' · ':'')+r0(i.g)+' g · '+r0(i.per100.kcal*i.g/100)+' kcal</div></div><button class="hbtn" style="background:var(--panel2);border-color:var(--border)" data-act="rcDel" data-k="'+k+'">✕</button></div>').join('')+
     '<button class="btn ghost full" style="margin-top:8px" data-act="rcAdd">+ Ingredient</button><div class="grid4" style="margin-top:12px"><div class="stat"><div class="v">'+r0(t.kcal/sv)+'</div><div class="l">kcal/srv</div></div><div class="stat"><div class="v">'+r0(t.p/sv)+'</div><div class="l">P</div></div><div class="stat"><div class="v">'+r0(t.f/sv)+'</div><div class="l">F</div></div><div class="stat"><div class="v">'+r0(t.c/sv)+'</div><div class="l">C</div></div></div>'+
     '<div class="tiny dim" style="margin-top:6px;text-align:center">'+r0(t.g)+' g total · '+r0(t.g/sv)+' g per serving</div>'+
-    '<button class="btn full" style="margin-top:14px" data-act="rcSave">Save recipe</button>'+(ex?'<button class="btn ghost full" style="margin-top:8px" data-act="rcLog">Log a serving</button><button class="btn ghost full" style="margin-top:8px" data-act="rcRemove">Delete</button>':'')+'<button class="btn ghost full" style="margin-top:8px" data-act="openRecipes">Back</button>'); }
+    '<button class="btn full" style="margin-top:14px" data-act="rcSave">Save recipe</button>'+(ex?'<button class="btn ghost full" style="margin-top:8px" data-act="rcLog">Log a serving</button><button class="btn ghost full" style="margin-top:8px" data-act="rcRemove">Delete</button>':'')+'<button class="btn ghost full" style="margin-top:8px" data-act="recipesBack">Back</button>'); }
+/* the recipe editor borrows FS for ingredient search; remember where the user came from and restore it on the way out */
+var RC_FS=null;
+(function(){ const nr=ACT.newRecipe, or=ACT.openRecipe, sv=ACT.rcSave, rm=ACT.rcRemove, lg=ACT.rcLog, keep=()=>{ RC_FS={...FS,mode:'log'}; }, back=()=>{ if(RC_FS){ FS=RC_FS; RC_FS=null; } else if(FS.mode==='recipe') FS={meal:'',q:'',results:[],loading:false,err:'',mode:'log'}; };
+  Object.assign(ACT,{ newRecipe:(d,e)=>{ keep(); nr(d,e); }, openRecipe:(d,e)=>{ keep(); or(d,e); },
+    rcSave:(d,e)=>{ const n=S.recipes.length, ex=RC&&S.recipes.some(r=>r.id===RC.id); back(); sv(d,e); },
+    rcRemove:(d,e)=>{ back(); rm(d,e); }, rcLog:(d,e)=>{ back(); lg(d,e); }, recipesBack:()=>{ back(); openRecipes(); } }); })();
 Object.assign(ACT,{
-  openRecipes,
+  openRecipes, openMyFoods,
+  myFoodsPage:()=>{ FS={meal:'',q:'',results:[],loading:false,err:'',mode:'log'}; LIST_BACK=false; openMyFoods(); },
+  recipesPage:()=>{ FS={meal:'',q:'',results:[],loading:false,err:'',mode:'log'}; LIST_BACK=false; openRecipes(); },
+  myFoodsAdd:()=>{ LIST_BACK=true; openMyFoods(); }, recipesAdd:()=>{ LIST_BACK=true; openRecipes(); },
   pickSv:d=>{ const U=unitsFor(FS.pick.f), old=U[FS.pick.si]||U[0], nu=U[+d.k], q=parseFloat($('pQty').value)||1;
     FS.pick.qty=old&&nu?(nu.std?+(old.g*q/nu.g).toFixed(nu.label==='g'||nu.label==='ml'?0:2):(old.std?1:q)):q; FS.pick.si=+d.k; renderPick(); },
   logPick:()=>{ const {f,si,entry}=FS.pick, U=unitsFor(f), u=U[si]||U[0], qty=parseFloat($('pQty').value)||1;
@@ -2795,27 +2813,27 @@ Object.assign(ACT,{
     logEntryV6(f,u,qty,$('pMeal').value,UI.foodDate||todayStr(),entry&&entry.id); FS.pick=null; closeSheet(); render(); toast(entry?'Updated':'Logged'); },
   saveToMine:()=>{ const {f,si}=FS.pick, U=unitsFor(f), u=U[si]||U[0], qty=parseFloat($('pQty').value)||1;
     if(myItems().some(i=>i.fid===f.id)) return toast('Already saved');
-    myItems().push({id:uid('m'),fid:f.id,name:f.name,serving:amtLabel(u,qty),per100:f.per100,g:u.g*qty,servings:(f.servings||[]).slice(0,4)}); save(); FS.pick.qty=qty; renderPick(); toast('Saved to My Recipes'); },
+    myItems().push({id:uid('m'),fid:f.id,name:f.name,serving:amtLabel(u,qty),per100:f.per100,g:u.g*qty,servings:(f.servings||[]).slice(0,4)}); save(); FS.pick.qty=qty; renderPick(); toast('Saved to My Foods'); },
   newItem:()=>renderItemForm({id:uid('m'),name:'',serving:'1 serving'}),
   editItem:(d,e)=>{ e&&e.stopPropagation&&e.stopPropagation(); const it=myItems().find(i=>i.id===d.id); if(it) renderItemForm(it); },
   saveItem:d=>{ const I=myItems(), k=I.findIndex(i=>i.id===d.id), base=k>=0?I[k]:{id:d.id}, name=$('miN').value.trim(); if(!name) return toast('Name it');
     const it={...base,name,serving:$('miS').value.trim()||'1 serving'};
     if(!(it.per100&&it.g>0)){ const p=+$('miP').value||0, f=+$('miF').value||0, c=+$('miC').value||0, kc=+$('miK').value||r0(p*4+f*9+c*4); if(!kc) return toast('Enter calories'); Object.assign(it,{kcal:kc,p,f,c}); }
-    if(k>=0) I[k]=it; else I.push(it); const fd=itemFood(it); S.foods[fd.id]=fd; save(); openRecipes(); toast('Saved'); },
-  delItem:d=>{ if(!confirm('Delete this item?')) return; S.myItems=myItems().filter(i=>i.id!==d.id); save(); openRecipes(); },
-  logItem:(d,e)=>{ e&&e.stopPropagation&&e.stopPropagation(); const it=myItems().find(i=>i.id===d.id); if(!it) return; const f=itemFood(it); S.foods[f.id]=f; FS={meal:FS.meal&&FS.mode==='log'?FS.meal:mealNow(),q:'',results:[],loading:false,err:'',mode:'log'}; pickFood(f.id); },
-  logRecipe:(d,e)=>{ e&&e.stopPropagation&&e.stopPropagation(); const r=S.recipes.find(x=>x.id===d.id); if(!r) return; const f=recipeFood(r); S.foods[f.id]=f; FS={meal:mealNow(),q:'',results:[],loading:false,err:'',mode:'log'}; pickFood(f.id); },
+    if(k>=0) I[k]=it; else I.push(it); const fd=itemFood(it); S.foods[fd.id]=fd; save(); openMyFoods(); toast('Saved'); },
+  delItem:d=>{ if(!confirm('Delete this item?')) return; S.myItems=myItems().filter(i=>i.id!==d.id); save(); openMyFoods(); },
+  logItem:(d,e)=>{ e&&e.stopPropagation&&e.stopPropagation(); const it=myItems().find(i=>i.id===d.id); if(!it) return; const f=itemFood(it); S.foods[f.id]=f; if(!FS.meal&&FS.mode!=='recipe') FS.meal=mealNow(); pickFood(f.id); },
+  logRecipe:(d,e)=>{ e&&e.stopPropagation&&e.stopPropagation(); const r=S.recipes.find(x=>x.id===d.id); if(!r) return; const f=recipeFood(r); S.foods[f.id]=f; FS={...FS,meal:FS.meal||mealNow(),mode:'log'}; pickFood(f.id); },
   saveQuick:()=>{ const ds=UI.foodDate||todayStr(), p=+$('qP').value||0, f=+$('qF').value||0, c=+$('qC').value||0, k=+$('qK').value||r0(p*4+f*9+c*4); if(!k) return toast('Enter calories');
     const name=$('qN').value||'Quick add'; S.food[ds]=S.food[ds]||[]; S.food[ds].push({id:uid('e'),quick:true,name,kcal:k,p,f,c,meal:FS.meal||mealNow(),time:nowHM(),amt:'quick add'});
     if($('qSave')&&$('qSave').checked) myItems().push({id:uid('m'),name,serving:'1 serving',kcal:k,p,f,c}); afterLog(); closeSheet(); render(); },
-  quickAdd:()=>openSheet('<h2>Quick add</h2><div class="field"><label>Name</label><input id="qN" placeholder="Quick add"></div><div class="grid2"><div class="field"><label>Calories</label><input id="qK" inputmode="decimal"></div><div class="field"><label>Protein g</label><input id="qP" inputmode="decimal"></div><div class="field"><label>Fat g</label><input id="qF" inputmode="decimal"></div><div class="field"><label>Carbs g</label><input id="qC" inputmode="decimal"></div></div><label class="row" style="margin-top:12px;gap:8px"><input type="checkbox" id="qSave" style="width:auto"> Save to My Recipes</label><button class="btn full" style="margin-top:14px" data-act="saveQuick">Log</button>')
+  quickAdd:()=>openSheet('<h2>Quick add</h2><div class="field"><label>Name</label><input id="qN" placeholder="Quick add"></div><div class="grid2"><div class="field"><label>Calories</label><input id="qK" inputmode="decimal"></div><div class="field"><label>Protein g</label><input id="qP" inputmode="decimal"></div><div class="field"><label>Fat g</label><input id="qF" inputmode="decimal"></div><div class="field"><label>Carbs g</label><input id="qC" inputmode="decimal"></div></div><label class="row" style="margin-top:12px;gap:8px"><input type="checkbox" id="qSave" style="width:auto"> Save to My Foods</label><button class="btn full" style="margin-top:14px" data-act="saveQuick">Log</button>')
 });
 
 /* ================= RUN FITNESS UI ================= */
 function statusChip(st){ const m={'ahead':['red','Ahead of goal'],'on track':['red','On track'],'stretch':['','Stretch'],'behind':['','Behind goal']}[st]; return m?'<span class="chip '+m[0]+'">'+m[1]+'</span>':''; }
 function fitnessCard(){ const F=FIT; if(!F) return '';
   const g=F.goal, cur=F.vdot, tr=F.trend;
-  let h='<div class="card"><h3>Fitness'+(F.status?'<span class="r">'+statusChip(F.status)+'</span>':'')+'</h3>';
+  let h='<div class="card"><h3>Fitness<span class="r">'+(F.status?statusChip(F.status)+' ':'')+(hasRace()?'<button class="chip" data-act="editGoal">Edit goal</button>':'')+'</span></h3>';
   if(!F.n) return h+'<div class="small muted">Log runs with miles, time and how it felt. Workouts also need the pace of the hard parts.</div></div>';
   h+='<div class="grid3">'+bigStat('',cur.toFixed(1),'VDOT')+(tr!=null?bigStat('',(tr>=0?'+':'')+tr.toFixed(1),'4 weeks'):'')+(F.pred?bigStat('',mmss(F.pred),'race est.'):'')+'</div>';
   if(g){ const lo=Math.min(cur,g)-3, hi=Math.max(cur,g)+1.5, X=v=>Math.max(0,Math.min(100,(v-lo)/(hi-lo)*100));
@@ -2838,6 +2856,31 @@ function runReview(rec,before,beforeEasy){ const sc=scoreRun(rec), F=FIT, pc=rac
   if(F&&F.status) h+='<div style="text-align:center;margin-top:10px">'+statusChip(F.status)+'</div>';
   if(pc.easy&&beforeEasy&&Math.abs(pc.easy-beforeEasy)>=1) h+='<div class="tiny dim" style="text-align:center;margin-top:8px">Easy pace now '+mmss(pc.easy)+'–'+mmss(pc.easy2)+'/mi (was '+mmss(beforeEasy)+')</div>';
   h+='<button class="btn full" style="margin-top:14px" data-act="closeSheet">Done</button>'; openSheet(h); }
+
+/* ================= GOAL TIME EDITOR ================= */
+function goalPreviewHTML(sec){ const D=RACES[PLAN.race].mi, Dm=raceMeters(), gv=sec>=600?vdotRace(Dm,sec/60):null, F=FIT;
+  if(!gv) return '<div class="small muted">Enter a goal time</div>';
+  let h='<div class="grid3">'+bigStat('',mmss(sec/D),'goal pace /mi')+bigStat('',gv.toFixed(1),'goal VDOT')+(F&&F.n?bigStat('',F.vdot.toFixed(1),'you now'):'')+'</div>';
+  if(F&&F.n){ const wks=Math.max(1,daysBetween(todayStr(),PLAN.raceDate)/7), gap=gv-F.vdot, rate=gap/wks, st=gap<=0?'ahead':rate<=0.2?'on track':rate<=0.35?'stretch':'behind';
+    h+='<div style="text-align:center;margin-top:10px">'+statusChip(st)+'</div><div class="small muted" style="text-align:center;margin-top:6px">'+(gap<=0?'Your fitness already supports this time':'Needs +'+gap.toFixed(1)+' VDOT in '+Math.round(wks)+' wks · '+rate.toFixed(2)+'/wk')+'</div>';
+    const real=raceTime(Dm,F.vdot+Math.min(0.2*wks,6)), now=raceTime(Dm,F.vdot);
+    h+='<div class="grid2" style="margin-top:10px"><button class="btn ghost" data-act="goalUse" data-s="'+Math.round(now/5)*5+'">Today: '+mmss(Math.round(now/5)*5)+'</button><button class="btn ghost" data-act="goalUse" data-s="'+Math.round(real/5)*5+'">Realistic: '+mmss(Math.round(real/5)*5)+'</button></div>'+
+      '<div class="tiny dim" style="text-align:center;margin-top:4px">Realistic = current fitness + 0.2 VDOT/wk until race day</div>'; }
+  else h+='<div class="small muted" style="text-align:center;margin-top:8px">Log a few runs to see how this goal compares to your fitness</div>';
+  return h; }
+function goalInputSec(){ return (+$('gH').value||0)*3600+(+$('gM').value||0)*60+(+$('gS').value||0); }
+function openGoal(sec){ sec=sec||PLAN.goalSec||0; const h=Math.floor(sec/3600), m=Math.floor(sec%3600/60), s=sec%60;
+  openSheet('<h2>'+esc(RACES[PLAN.race].name)+' goal</h2><div class="small muted">'+fmtDate(PLAN.raceDate,{weekday:'short',month:'short',day:'numeric'})+'</div>'+
+    '<div class="field"><label>Goal time</label><div class="tin"><input id="gH" inputmode="numeric" value="'+(h||'')+'" placeholder="0"><span>h</span><input id="gM" inputmode="numeric" value="'+(sec?m:'')+'" placeholder="00"><span>m</span><input id="gS" inputmode="numeric" value="'+(sec?String(s).padStart(2,'0'):'')+'" placeholder="00"><span>s</span></div></div>'+
+    '<div id="gPrev" style="margin-top:12px">'+goalPreviewHTML(sec)+'</div><button class="btn full" style="margin-top:14px" data-act="goalSave">Save goal</button>');
+  ['gH','gM','gS'].forEach(id=>$(id).addEventListener('input',()=>{ $('gPrev').innerHTML=goalPreviewHTML(goalInputSec()); })); }
+function setGoalSec(sec){ const old=PLAN.goalSec; PLAN.goalSec=sec; if(S.plan&&S.plan!==PLAN) S.plan.goalSec=sec; _fitKey='x'; buildPlan(PLAN); retunePaces(); save(); LAST_TAB=null; render(); return old; }
+Object.assign(ACT,{
+  editGoal:(d,e)=>{ e&&e.stopPropagation&&e.stopPropagation(); if(!hasRace()) return startOnboard('plan'); openGoal(); },
+  goalUse:d=>{ const v=+d.s; $('gH').value=Math.floor(v/3600)||''; $('gM').value=Math.floor(v%3600/60); $('gS').value=String(v%60).padStart(2,'0'); $('gPrev').innerHTML=goalPreviewHTML(v); },
+  goalSave:()=>{ const sec=goalInputSec(), D=RACES[PLAN.race].mi; if(sec<600) return toast('Enter a goal time'); const p=sec/D; if(p<240||p>1200) return toast('That pace looks off — check the time');
+    const old=setGoalSec(sec); closeSheet(); toast('Goal '+mmss(sec)+(old&&old!==sec?' (was '+mmss(old)+')':'')+' · plan updated'); }
+});
 
 </script>
 </body>
