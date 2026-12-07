@@ -310,6 +310,7 @@ input::placeholder,textarea::placeholder{color:var(--dim)}
 .lbl{font-size:10.5px;letter-spacing:1.6px;text-transform:uppercase;color:var(--muted);font-weight:800;margin:16px 2px 7px}
 .field{margin-top:10px} .field label{display:block;font-size:12px;color:var(--muted);font-weight:800;margin-bottom:4px}
 .opts{display:flex;flex-wrap:wrap;gap:6px}
+.mline{display:flex;gap:10px;margin-top:3px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}.mline b{color:var(--hi);font-weight:800}.mline span{white-space:nowrap}
 .opts button{background:var(--panel2);border:1.5px solid var(--border);border-radius:10px;padding:8px 12px;font-size:13px;font-weight:800;color:var(--hi)}
 .opts button.on{border-color:var(--scarlet);background:var(--scarlet-soft);color:#fff}
 .li{display:flex;align-items:center;gap:12px;padding:11px 12px;background:var(--panel);border:1px solid var(--border);border-radius:13px;margin-top:7px;cursor:pointer;transition:transform .12s}
@@ -976,7 +977,7 @@ function load(){
     for(const k of ['profile','nutri','train','settings','coach','ui','habits','streak']) S[k]=Object.assign(blank()[k], o[k]||{}); } }catch(e){ S=null; }
   if(!S){ S=blank(); if(localStorage.getItem('tc27v4')){ S.plan={...LEGACY_PLAN}; buildPlan(S.plan); migrateV4(); } save(); }
   if(!S.plan && (S.migratedFrom || Object.keys(S.train.done).length)) { S.plan={...LEGACY_PLAN}; save(); }
-  buildPlan(S.plan||defaultPlan());
+  buildPlan(S.plan||defaultPlan()); retunePaces();
 }
 function save(){ VER++; try{ localStorage.setItem(LS, JSON.stringify(S)); }catch(e){ toast('Could not save — storage full?'); } }
 
@@ -1056,8 +1057,48 @@ const SEQ={lift:[],run:[]}, FIXED={lift:[],run:[]}, SESS={};
 function nextMonday(){ const d=new Date(), m=(d.getDay()+6)%7; d.setDate(d.getDate()+(m<=2?-m:7-m)); return ymd(d); }
 function defaultPlan(){ return {start:nextMonday(),focus:'hybrid',liftGoal:'both',race:'none',raceDate:'',raceName:'',goalSec:0,liftDays:4,runDays:3,longNow:40,level:'some',drills:false}; }
 function hasRace(P){ P=P||PLAN; return P.focus!=='lift' && !!RACES[P.race] && !!P.raceDate; }
-function racePaces(P){ if(!hasRace(P)||!(P.goalSec>0)) return null; const D=RACES[P.race].mi, pc=d=>P.goalSec*Math.pow(d/D,1.06)/d;
-  const hm=pc(13.1094); return {race:P.goalSec/D,k5:pc(3.10686),k10:pc(6.21371),hm,easy:hm*1.22,easy2:hm*1.32}; }
+/* ================= RUN FITNESS (Jack Daniels VDOT) =================
+   Every logged run is scored as a VDOT (Daniels & Gilbert oxygen-cost + %VO2max-for-duration equations).
+   Races / all-out efforts use the race equation directly; workouts use the pace of the hard parts at the effort the
+   workout targets (threshold ≈ 60-min race effort, 10K, 5K, goal pace); steady runs use whole-run pace at a %VO2max
+   inferred from how it felt. Scores are weighted by reliability and recency (28-day half-life), outliers (>12% from the
+   weighted median) are dropped, and the estimate starts from the goal and is taken over by real runs.
+   Training paces come from the CURRENT estimate; goal pace stays fixed. */
+var FIT=null, _fitKey='g';
+function vo2At(v){ return -4.60+0.182258*v+0.000104*v*v; }                                  // ml/kg/min at v m/min
+function pctAt(t){ return 0.8+0.1894393*Math.exp(-0.012778*t)+0.2989558*Math.exp(-0.1932605*t); } // %VO2max sustainable for t min
+function vdotRace(m,min){ return vo2At(m/min)/pctAt(min); }
+function velAt(fr,V){ const a=0.000104,b=0.182258,c=-(4.60+fr*V); return (-b+Math.sqrt(b*b-4*a*c))/(2*a); }
+function paceAt(fr,V){ return 1609.344/velAt(fr,V)*60; }                                     // sec per mile
+function raceTime(m,V){ let lo=m/700, hi=m/40; for(let k=0;k<60;k++){ const mid=(lo+hi)/2; if(vdotRace(m,mid)>V) lo=mid; else hi=mid; } return (lo+hi)/2*60; } // sec
+function raceMeters(P){ return ((RACES[(P||PLAN).race]||RACES.half).mi)*1609.344; }
+function goalVdot(P){ P=P||PLAN; return hasRace(P)&&P.goalSec>0 ? vdotRace(raceMeters(P),P.goalSec/60) : null; }
+function runKind(t){ t=String(t||'').replace(/^[^A-Za-z]+/,''); if(/RACE/.test(t)) return 'race';
+  if(/^(Easy|Long|PEAK Long|DELOAD|Shakeout|Recovery)/.test(t)) return 'steady'; if(/Goal-Pace|Sharpener/.test(t)) return 'goal';
+  if(/Tempo|Cruise|threshold/i.test(t)) return 'thr'; if(/10K|Fartlek/.test(t)) return 'k10'; if(/5K|Intervals/.test(t)) return 'k5'; return 'steady'; }
+const STEADY_F={2:0.66,4:0.70,6:0.76,8:0.84};          // felt Easy / Good / OK / Hard → %VO2max (Daniels E 59–74%, M 75–84%)
+const REP_ADJ={2:1.03,4:1.02,6:1.01,8:1,10:0.98};      // workouts are meant to feel Hard; reserve or overreach shifts the score
+function scoreRun(r){ const k=runKind(r.title), fe=+r.rpe||0, ok=r.mi>=1&&r.sec>0; let s=null;
+  if(k==='race'||(k==='steady'&&fe===10)){ if(ok) s={v:vdotRace(r.mi*1609.344,r.sec/60),w:k==='race'?3:2,how:k==='race'?'Race':'All-out run'}; }
+  else if(k==='steady'){ if(ok){ const min=r.sec/60, f=Math.min(STEADY_F[fe]||0.70,pctAt(min)); s={v:vo2At(r.mi*1609.344/min)/f,w:fe?(fe>=6?1:0.6):0.3,how:'Steady run'}; } }
+  else if(r.wp>0){ const v=1609.344/(r.wp/60), t=k==='thr'?60:k==='k10'?10000/v:k==='k5'?5000/v:raceMeters()/v; s={v:vo2At(v)/pctAt(t)*(REP_ADJ[fe]||1),w:1.5,how:'Workout'}; }
+  return s&&s.v>20&&s.v<85?s:null; }
+function fitnessAt(asOf){ const goal=goalVdot(), from=addDays(asOf,-70); let xs=[];
+  runRecords().forEach(r=>{ if(!r.date||r.date>asOf||r.date<from) return; const s=scoreRun(r); if(!s) return; xs.push({...s,w:s.w*Math.pow(0.5,daysBetween(r.date,asOf)/28),date:r.date,r}); });
+  if(xs.length>=3){ const so=xs.slice().sort((a,b)=>a.v-b.v), half=so.reduce((a,x)=>a+x.w,0)/2; let acc=0, med=so[0].v; for(const x of so){ acc+=x.w; if(acc>=half){ med=x.v; break; } } xs=xs.filter(x=>Math.abs(x.v-med)/med<=0.12); }
+  const sw=xs.reduce((a,x)=>a+x.w,0), w0=goal?1:0; if(!sw&&!goal) return null;
+  return {vdot:(xs.reduce((a,x)=>a+x.w*x.v,0)+w0*(goal||0))/(sw+w0),W:sw,n:xs.length,goal,used:xs}; }
+function computeFitness(){ const t=todayStr(), F=fitnessAt(t); if(!F){ FIT=null; return null; }
+  const prev=fitnessAt(addDays(t,-28)); F.trend=prev&&prev.n?F.vdot-prev.vdot:null; F.conf=!F.n?'none':F.W<1.5?'low':F.W<4?'medium':'high';
+  if(hasRace()){ const D=raceMeters(); F.pred=raceTime(D,F.vdot); F.wks=Math.max(0,daysBetween(t,PLAN.raceDate)/7);
+    if(F.goal){ const gap=F.goal-F.vdot, rate=gap/Math.max(1,F.wks); F.need=rate; F.status=!F.n?'none':gap<=0?'ahead':rate<=0.2?'on track':rate<=0.35?'stretch':'behind'; } }
+  F.series=Array.from({length:9},(_,k)=>{ const d=addDays(t,-7*(8-k)), f=fitnessAt(d); return f&&f.n?{d,v:f.vdot}:null; }).filter(Boolean);
+  return FIT=F; }
+function curVdot(P){ return FIT&&FIT.n?FIT.vdot:goalVdot(P); }
+function racePaces(P){ const V=curVdot(P); if(!V) return null; const D=hasRace(P)?RACES[P.race].mi:0;
+  return {vdot:V,race:D?(P.goalSec>0?P.goalSec:raceTime(D*1609.344,V))/D:null,k5:raceTime(5000,V)/3.10686,k10:raceTime(10000,V)/6.21371,hm:paceAt(0.88,V),
+    easy:paceAt(0.70,V),easy2:paceAt(0.64,V),long:paceAt(0.66,V),long2:paceAt(0.60,V),rec:paceAt(0.61,V),rec2:paceAt(0.56,V)}; }
+function retunePaces(){ computeFitness(); const k=FIT&&FIT.n?FIT.vdot.toFixed(1):'g'; if(k!==_fitKey){ _fitKey=k; buildPlan(PLAN); } }
 function prg(a,b){ return mmss(a)+'–'+mmss(b)+'/mi'; }
 function buildPlan(P){
   PLAN=P; START=parseYmd(P.start);
@@ -1104,10 +1145,10 @@ function runContent(w, role, taper){
   if(!taper) long=Math.min(long, L0*Math.pow(1.1,w-1));
   if(dl) long*=0.75; long=Math.max(20,Math.round(long/5)*5);
   let easy=Math.max(20,Math.min(50,Math.round((long*0.35+12)/5)*5)); if(role==='easy2') easy=Math.max(20,easy-5);
-  const EZ=pc?'Zone 2 · '+prg(pc.easy,pc.easy2):'Zone 2, conversational (RPE 3–4)', at=(k,a,b)=>pc?prg(pc[k]*a,pc[k]*b):'', j=(...p)=>p.filter(Boolean).join(' · ');
+  const EZ=pc?(role==='easy2'?'Recovery · '+prg(pc.rec,pc.rec2):'Zone 2 · '+prg(pc.easy,pc.easy2)):'Zone 2, conversational (RPE 3–4)', at=(k,a,b)=>pc?prg(pc[k]*a,pc[k]*b):'', j=(...p)=>p.filter(Boolean).join(' · ');
   if(role==='easy'||role==='easy2') return taper?{t:'Easy Run — '+Math.max(20,easy-5)+' min + 4 strides',d:EZ}:dl?{t:'DELOAD Easy — '+Math.max(20,easy-5)+' min',d:EZ}:{t:'Easy Run — '+easy+' min',d:EZ};
   if(role==='long'){
-    let d='Easy pace.'+(pc?' '+prg(pc.easy,pc.easy2):'');
+    let d=pc?prg(pc.long,pc.long2):'Slow, conversational.';
     if(!dl&&race&&(ph===5||taper)&&(P.race==='half'||P.race==='marathon')){ const mi=taper?2:Math.min(P.race==='half'?5:10,2+(w-PHASES[4].from)); d='Easy; last '+mi+' mi @ goal pace'+(pc?' ('+mmss(pc.race)+'/mi)':'')+'.'; }
     return {t:(dl?'DELOAD Long':w===pk&&!taper?'PEAK Long Run':'Long Run')+' — '+long+' min',d};
   }
@@ -1287,6 +1328,7 @@ function runRecords(){ return allRecords().filter(d=>d.track==='run').sort((a,b)
 function mmss(sec){ sec=Math.max(0,Math.round(sec)); const h=Math.floor(sec/3600), m=Math.floor(sec%3600/60), s=sec%60; return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(s).padStart(2,'0'); }
 function pace(mi,sec){ return mi>0&&sec>0 ? mmss(sec/mi)+'/mi' : '—'; }
 function racePredict(){
+  if(FIT&&FIT.n&&FIT.pred){ const u=FIT.used.slice().sort((a,b)=>a.date<b.date?1:-1)[0]; return {t:FIT.pred,r:u.r,vdot:FIT.vdot}; }
   const since=addDays(todayStr(),-42); let best=null;
   runRecords().forEach(r=>{ if(r.date<since||!(r.mi>=2)||!(r.sec>0)) return; const t=r.sec*Math.pow((RACES[PLAN.race]||RACES.half).mi/r.mi,1.06); if(!best||t<best.t) best={t,r}; });
   return best;
@@ -2396,6 +2438,7 @@ function renderRun(){ const sc=schedule(), nr=sc.run.next, T=todayIdx(), runs=ru
     h+='<div class="card accent"><div class="row">'+ring(Math.max(0,T)/RACE_IDX,96,9,'<div class="rv" style="font-size:24px" data-count="'+dl+'">'+dl+'</div><div class="rl">days</div>')+
       '<div class="grow"><div class="ttl">'+esc(PLAN.raceName||RACES[PLAN.race].name)+'</div><div class="small muted">'+fmtDate(PLAN.raceDate,{weekday:'short',month:'short',day:'numeric'})+'</div>'+
       '<div class="chips">'+(G?'<span class="chip red">Goal '+mmss(G)+'</span>':'')+(rp?'<span class="chip">Est. '+mmss(rp.t)+'</span>':'')+'</div></div></div></div>'; }
+  h+=fitnessCard();
   if(nr){ const s=SESS[nr.id], mins=runMins(s), pc=runPace(s);
     h+='<div class="card"><div class="row"><div class="grow"><div class="ttl" style="font-size:20px">'+esc(runName(s))+'</div><div class="small muted">'+fmtDate(ymd(dateOf(nr.idx)),{weekday:'long'})+'</div></div></div>'+
       '<div class="grid2" style="margin-top:10px">'+(mins?bigStat('',mins,'min'):'')+(pc?bigStat('',pc,'per mile'):'')+'</div>'+
@@ -2411,12 +2454,12 @@ function renderFood(){ const ds=UI.foodDate||todayStr(), isT=ds===todayStr(), N=
   let h=header(isT?'Food':fmtDate(ds),'','<button class="hbtn" data-act="foodDay" data-d="-1">‹</button><button class="hbtn" data-act="foodDay" data-d="1" '+(isT?'disabled':'')+'>›</button>')+'<div class="wrap">';
   if(isT&&N.setup&&checkinDue()) h+='<div class="card accent" data-act="openCheckin" style="cursor:pointer"><div class="row"><div class="grow ttl">Weigh-in day</div><span class="chip red">Go ›</span></div></div>';
   h+=N.setup?'<div class="card">'+nutriRings(tot,t)+'</div>':'<div class="card accent" data-act="openSetup" style="cursor:pointer"><div class="row"><div class="grow ttl">Set nutrition goals</div><span class="chip red">›</span></div></div>';
-  h+='<div class="qa">'+[['addFood','Search'],['scanFood','Scan'],['easyPhoto','Photo'],['quickLog','Describe']].map(([a,l])=>'<button data-act="'+a+'">'+l+'</button>').join('')+'</div>';
+  h+='<div class="qa" style="grid-template-columns:repeat(2,1fr)">'+[['addFood','Search'],['scanFood','Scan']].map(([a,l])=>'<button data-act="'+a+'">'+l+'</button>').join('')+'</div>';
   const list=S.food[ds]||[];
   MEALS.forEach(m=>{ const es=list.filter(e=>e.meal===m), mt=es.reduce((a,e)=>a+entryNut(e).kcal,0);
     h+='<div class="meal"><div class="mh" data-act="addFood" data-meal="'+m+'"><b class="grow">'+m+'</b>'+(es.length?'<span class="dim">'+r0(mt)+'</span>':'')+'<span class="plus">＋</span></div>'+
       es.map(e=>{ const n=entryNut(e); return '<div class="fe" data-act="editEntry" data-id="'+e.id+'"><div class="grow"><div class="nm">'+esc(e.name)+'</div><div class="ds">P '+r0(n.p)+' · C '+r0(n.c)+' · F '+r0(n.f)+'</div></div><div class="kc">'+r0(n.kcal)+'</div></div>'; }).join('')+'</div>'; });
-  h+='<div class="row" style="margin-top:12px"><button class="btn ghost grow" data-act="copyDay">Copy yesterday</button><button class="btn ghost grow" data-act="openRecipes">Recipes</button></div>';
+  h+='<button class="btn ghost full" style="margin-top:12px" data-act="openRecipes">My Recipes</button>';
   return h+'</div>'; }
 
 /* ================= PROGRESS ================= */
@@ -2519,7 +2562,9 @@ function finishWorkout(){ const A=S.active; if(!A) return; const s=SESS[A.id], l
 function openRun(id){ const s=SESS[id], R=runOf(s), cat=runCat(R), mins=runMins(s), pc=runPace(s);
   closeSheet(); $('overlay').classList.add('open');
   let h='<header class="appbar"><div class="wrap"><button class="hbtn" data-act="closeOverlay">✕</button><h1>'+esc(runName(s))+'</h1></div></header><div class="wrap">';
-  h+='<div class="grid2" style="margin-top:12px">'+(mins?bigStat('',mins,'min'):'')+(pc?bigStat('',pc,'per mile'):'')+'</div>';
+  const pm=pc?pc.split('–').map(x=>{ const [a,b]=x.split(':'); return +a*60+ +b; }):null, estMi=mins&&pm?mins*60/((pm[0]+(pm[1]||pm[0]))/2):0;
+  h+='<div class="grid'+(estMi?3:2)+'" style="margin-top:12px">'+(mins?bigStat('',mins,'min'):'')+(pc?bigStat('',pc,'per mile'):'')+(estMi?bigStat('','~'+estMi.toFixed(1),'miles'):'')+'</div>';
+  if(pc&&FIT&&FIT.n) h+='<div class="tiny dim" style="margin-top:6px;text-align:center">Paces from your fitness · VDOT '+FIT.vdot.toFixed(1)+'</div>';
   const extra=R.d.replace(/Zone 2[^·.]*[·.]?\s*/,'').replace(/\d{1,2}:\d\d(–\d{1,2}:\d\d)?\/mi\.?/,'').replace(/^Easy pace\.?\s*/,'').trim();
   if(/—/.test(R.t)&&R.t.split(' — ')[1]&&!/^\d+ min$/.test(R.t.split(' — ')[1])) h+='<div class="note">'+esc(R.t.split(' — ')[1])+'</div>';
   if(extra&&extra.length>3) h+='<div class="small muted" style="margin-top:6px">'+esc(extra)+'</div>';
@@ -2527,6 +2572,7 @@ function openRun(id){ const s=SESS[id], R=runOf(s), cat=runCat(R), mins=runMins(
   h+='<div class="card"><div class="grid2"><div class="field"><label>Miles</label><input id="rMi" inputmode="decimal" placeholder="3.1"></div><div class="field"><label>Date</label><input id="rDate" type="date" value="'+todayStr()+'"></div></div>'+
     '<div class="field"><label>Time</label><div class="tin"><input id="rH" inputmode="numeric" placeholder="0"><span>h</span><input id="rM" inputmode="numeric" placeholder="30"><span>m</span><input id="rS" inputmode="numeric" placeholder="00"><span>s</span></div></div>'+
     '<div class="row sp" style="margin-top:10px"><span>Pace</span><b id="rPace">—</b></div>'+
+    (runKind(R.t)!=='steady'&&runKind(R.t)!=='race'?'<div class="field"><label>Pace of the hard parts (per mi)</label><div class="tin"><input id="rWpM" inputmode="numeric" placeholder="'+(pc?pc.split(/[:–]/)[0]:'8')+'"><span>m</span><input id="rWpS" inputmode="numeric" placeholder="00"><span>s</span></div></div>':'')+
     '<div class="field"><label>How did it feel?</label><div class="feel">'+FEEL.map(([v,e])=>'<button data-act="feel" data-v="'+v+'">'+e+'</button>').join('')+'</div><input type="hidden" id="rRpe" value=""></div>'+
     '<div class="field"><label>Note</label><input id="rNote"></div>'+
     '<button class="btn full" style="margin-top:14px" data-act="saveRun" data-id="'+id+'">Save run</button><button class="btn ghost full" style="margin-top:8px" data-act="skipSession" data-id="'+id+'">Skip</button></div>';
@@ -2573,8 +2619,11 @@ Object.assign(ACT,{
   goWeight:()=>{ UI.tab='prog'; UI.prog='weight'; ($('app').scrollTop=0); render(); },
   progView:d=>{ UI.prog=d.v; render(); }, eatRange:d=>{ UI.eatRange=+d.v; render(); },
   feel:(d,e)=>{ $('rRpe').value=d.v; document.querySelectorAll('.feel button').forEach(b=>b.classList.toggle('on',b.dataset.v===d.v)); },
-  saveRun:d=>{ const mi=parseFloat($('rMi').value)||0, sec=runSecs(), date=$('rDate').value||todayStr(); S.train.done[d.id]={date,track:'run',title:sFull(SESS[d.id]),mi:mi||null,sec:sec||null,rpe:$('rRpe').value||null,note:$('rNote').value||'',end:Date.now()};
-    save(); $('overlay').classList.remove('open'); LAST_TAB=null; render(); toast('Run saved'); if(SESS[d.id].race) confetti(); },
+  saveRun:d=>{ const mi=parseFloat($('rMi').value)||0, sec=runSecs(), date=$('rDate').value||todayStr(), wp=$('rWpM')?(+$('rWpM').value||0)*60+(+$('rWpS').value||0):0;
+    const rec={date,track:'run',title:sFull(SESS[d.id]),mi:mi||null,sec:sec||null,rpe:$('rRpe').value||null,wp:wp>=180?wp:null,note:$('rNote').value||'',end:Date.now()};
+    const before=FIT&&FIT.n?{v:FIT.vdot,pred:FIT.pred}:{v:curVdot(PLAN),pred:null}, beforeEasy=(racePaces(PLAN)||{}).easy;
+    S.train.done[d.id]=rec; save(); retunePaces(); $('overlay').classList.remove('open'); LAST_TAB=null; render(); if(SESS[d.id].race) confetti();
+    runReview(rec,before,beforeEasy); },
   skipSession:d=>{ if(!confirm('Skip '+sTitle(SESS[d.id])+'?')) return; S.train.skipped[d.id]=todayStr(); if(S.active&&S.active.id===d.id) S.active=null; save(); stopRest(); closeSheet(); $('overlay').classList.remove('open'); render(); toast('Skipped'); },
   editPlan:()=>startOnboard('plan'), finishWorkout
 });
@@ -2650,6 +2699,145 @@ function fixVGap(){ try{ const sa=window.navigator.standalone||matchMedia('(disp
 fixVGap(); addEventListener('resize',fixVGap); addEventListener('orientationchange',()=>setTimeout(fixVGap,300));
 
 
+
+/* ================= NUTRITION v12: macros in results, units, My Recipes (saved items + recipes) ================= */
+/* (function declarations / var only: init() above runs before this block executes) */
+function myItems(){ return S.myItems||(S.myItems=[]); }
+function macroLine(n,g){ const m=g/100; return r0(n.kcal*m)+' kcal · P '+r0(n.p*m)+' · C '+r0(n.c*m)+' · F '+r0(n.f*m); }
+function offHitFood(x){ const n=x.nutriments||{}, kcal=n['energy-kcal_100g']??(n['energy-kj_100g']?n['energy-kj_100g']/4.184:null), sv=[];
+  if(+x.serving_quantity>0) sv.push({label:x.serving_size||'1 serving',g:+x.serving_quantity}); sv.push({label:'100 g',g:100});
+  return {id:'off:'+x.code,src:'off',code:x.code,name:x.product_name_en||x.product_name,brand:Array.isArray(x.brands)?x.brands.join(', ').replace(/xx:/g,''):(x.brands||''),
+    per100:kcal==null?null:{kcal:+kcal,p:+n.proteins_100g||0,f:+n.fat_100g||0,c:+n.carbohydrates_100g||0},servings:sv,rank:2}; }
+async function searchFoods(q){ const seq=++fqSeq; FS.loading=true; FS.err=''; if($('fres')) $('fres').innerHTML=foodResultsHTML();
+  const key=S.settings.usdaKey||'DEMO_KEY';
+  const usda=fetch('https://api.nal.usda.gov/fdc/v1/foods/search?api_key='+encodeURIComponent(key),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:q,pageSize:15,dataType:['Foundation','SR Legacy','Survey (FNDDS)','Branded']})})
+    .then(r=>{ if(!r.ok) throw new Error('USDA '+r.status); return r.json(); }).then(j=>(j.foods||[]).map(usdaFoodV6));
+  const off=fetch('https://search.openfoodfacts.org/search?q='+encodeURIComponent(q)+'&page_size=15&langs=en&fields=code,product_name,product_name_en,brands,nutriments,serving_quantity,serving_size')
+    .then(r=>r.json()).then(j=>(j.hits||[]).filter(x=>x.code&&(x.product_name||x.product_name_en)).map(offHitFood));
+  const [a,b]=await Promise.allSettled([usda,off]); if(seq!==fqSeq) return;
+  FS.results=[...(a.status==='fulfilled'?a.value:[]),...(b.status==='fulfilled'?b.value:[])].sort((x,y)=>(x.rank||0)-(y.rank||0)); FS.loading=false;
+  if(a.status==='rejected'&&b.status==='rejected') FS.err='Search failed — check your connection'; FS.results.forEach(f=>{ if(f.per100) S.foods[f.id]=S.foods[f.id]||f; });
+  if($('fres')) $('fres').innerHTML=foodResultsHTML(); if($('fsug')) $('fsug').innerHTML=sugHTML(); }
+/* result row: name, brand + serving, macros for that serving underneath; tap opens the serving sheet like before */
+function resRow(f){ const n=f.per100, sv=(f.servings&&f.servings[0])||{label:'100 g',g:100};
+  return '<div class="res" data-act="pickFood" data-id="'+esc(f.id)+'"><div class="grow" style="min-width:0"><div style="font-weight:800;font-size:14px">'+esc(f.name)+'</div>'+
+    '<div class="small muted">'+(f.brand?esc(f.brand)+' · ':'')+esc(sv.label)+'</div>'+
+    (n?'<div class="mline"><b>'+r0(n.kcal*sv.g/100)+'</b> kcal<span>P '+r0(n.p*sv.g/100)+'</span><span>C '+r0(n.c*sv.g/100)+'</span><span>F '+r0(n.f*sv.g/100)+'</span></div>':'<div class="small dim">tap for nutrition</div>')+
+    '</div><span class="chip red">+</span></div>'; }
+function myFoodsMatching(q){ q=(q||'').toLowerCase();
+  const it=myItems().filter(i=>!q||i.name.toLowerCase().includes(q)).map(itemFood), rc=(FS.mode==='recipe'?[]:S.recipes.filter(r=>!q||r.name.toLowerCase().includes(q)).map(recipeFood));
+  it.concat(rc).forEach(f=>{ S.foods[f.id]=f; }); return it.concat(rc); }
+function sugHTML(){ const q=FS.q.toLowerCase(), hist=S.searchHist.filter(s=>!q||s.toLowerCase().startsWith(q)&&s.toLowerCase()!==q).slice(0,6), usual=usualFoods(FS.meal).filter(f=>!q||f.name.toLowerCase().includes(q)).slice(0,5), mine=myFoodsMatching(q).slice(0,q?6:4);
+  let h=''; if(hist.length) h+='<div class="sug">'+hist.map(s=>'<button data-act="useHist" data-q="'+esc(s)+'">'+esc(s)+'<span class="x" data-act="delHist" data-q="'+esc(s)+'">✕</span></button>').join('')+'</div>';
+  if(mine.length) h+='<div class="lbl">My Recipes</div>'+mine.map(resRow).join('');
+  if(usual.length&&!FS.results.length) h+='<div class="lbl">Usual for '+(FS.meal||'').toLowerCase()+'</div>'+usual.map(resRow).join(''); return h; }
+
+/* ---- units: the food's own servings + weight + volume (volume uses the food's cup/tbsp weight when known, else ~water) ---- */
+var VOL_ML={ml:1,tsp:4.929,tbsp:14.787,'fl oz':29.574,cup:236.6};
+function densityOf(f){ for(const s of (f.servings||[])){ const m=String(s.label).match(/(\d+(?:\.\d+)?|\d+\/\d+)?\s*(cups?|tbsp|tablespoons?|tsp|teaspoons?|fl\.? ?oz|ml)\b/i); if(!m||!(s.g>0)) continue;
+    let q=m[1]?(m[1].includes('/')?m[1].split('/').reduce((a,b)=>a/b):+m[1]):1; const u=m[2].toLowerCase(), ml=/^cup/.test(u)?VOL_ML.cup:/^(tbsp|tablesp)/.test(u)?VOL_ML.tbsp:/^(tsp|teasp)/.test(u)?VOL_ML.tsp:/^fl/.test(u)?VOL_ML['fl oz']:1;
+    if(q>0) return {d:s.g/(q*ml),known:true}; }
+  return {d:1,known:false}; }
+function unitsFor(f){ const own=(f.servings||[{label:'100 g',g:100}]).filter(s=>!/^(100 g|1 oz)/.test(s.label)).map(s=>({label:s.label,g:s.g,own:true}));
+  if(f.fixedUnits) return own.length?own:[{label:'1 serving',g:100,own:true}];
+  const {d,known}=densityOf(f), ap=known?'':'≈';
+  return own.concat([['g',1],['oz',28.3495],['lb',453.592],['kg',1000]].map(([u,g])=>({label:u,g,std:true})),
+    [['cup',VOL_ML.cup],['tbsp',VOL_ML.tbsp],['tsp',VOL_ML.tsp],['fl oz',VOL_ML['fl oz']],['ml',1]].map(([u,ml])=>({label:u,g:ml*d,std:true,vol:true,ap}))); }
+function amtLabel(u,qty){ const q=+(+qty).toFixed(2); return u.std?q+' '+u.label:(q!==1?q+' × ':'')+u.label; }
+async function pickFood(id,entry){ let f=S.foods[id];
+  if(!f||!f.per100){ const r=FS.results.find(x=>x.id===id); if(r&&r.src==='off'&&!r.per100){ openSheet('<h2>'+esc(r.name)+'</h2><div class="empty">Loading…</div>'); try{ f=await offProductV6(r.code); S.foods[f.id]=f; }catch(e){ openSheet('<h2>'+esc(r.name)+'</h2><div class="note">'+esc(e.message)+'</div><button class="btn ghost full" style="margin-top:12px" data-act="backSearch">Back</button>'); return; } } else f=r||f; }
+  if(!f||!f.per100) return; if(FS.q&&!S.searchHist.includes(FS.q)){ S.searchHist.unshift(FS.q); S.searchHist=S.searchHist.slice(0,15); }
+  const U=unitsFor(f); let si=0, qty=U[0]&&U[0].label==='g'?100:1;
+  if(entry){ const k=U.findIndex(u=>u.label===entry.svl); if(k>=0){ si=k; qty=entry.qty||1; } else { si=Math.max(0,U.findIndex(u=>u.label==='g')); qty=r0(entry.g); } }
+  FS.pick={f,si,qty,entry}; renderPick(); }
+function renderPick(){ const {f,si,qty,entry}=FS.pick, U=unitsFor(f), u=U[si]||U[0], g=u.g*qty, m=g/100, n=f.per100, saved=myItems().some(i=>i.fid===f.id);
+  const chip=(x,k)=>'<button class="'+(k===si?'on':'')+'" data-act="pickSv" data-k="'+k+'">'+esc(x.label)+'</button>';
+  openSheet('<h2>'+esc(f.name)+'</h2><div class="small muted">'+esc(f.brand||'')+'</div><div class="grid4" style="margin-top:12px"><div class="stat"><div class="v" id="pkK">'+r0(n.kcal*m)+'</div><div class="l">kcal</div></div><div class="stat"><div class="v" id="pkP">'+r0(n.p*m)+'</div><div class="l">P g</div></div><div class="stat"><div class="v" id="pkF">'+r0(n.f*m)+'</div><div class="l">F g</div></div><div class="stat"><div class="v" id="pkC">'+r0(n.c*m)+'</div><div class="l">C g</div></div></div>'+
+    '<div class="grid2" style="margin-top:6px"><div class="field"><label>Amount</label><input id="pQty" inputmode="decimal" value="'+(+(+qty).toFixed(2))+'"></div>'+
+    (FS.mode==='recipe'?'<div class="field"><label>Weight</label><div class="v" id="pkG" style="padding:12px 2px;font-weight:800">'+(u.vol&&u.ap?'≈':'')+r0(g)+' g</div></div>':'<div class="field"><label>Meal</label><select id="pMeal">'+MEALS.map(x=>'<option'+(x===(entry?entry.meal:FS.meal)?' selected':'')+'>'+x+'</option>').join('')+'</select></div>')+'</div>'+
+    '<div class="field"><label>Unit</label><div class="opts">'+U.map((x,k)=>x.std?'':chip(x,k)).join('')+'</div><div class="opts" style="margin-top:6px">'+U.map((x,k)=>x.std&&!x.vol?chip(x,k):'').join('')+'</div><div class="opts" style="margin-top:6px">'+U.map((x,k)=>x.vol?chip(x,k):'').join('')+'</div>'+
+    (U.some(x=>x.vol&&x.ap)?'<div class="tiny dim" style="margin-top:4px">Cups/spoons ≈ water weight for this food</div>':'')+'</div>'+
+    '<button class="btn full" style="margin-top:14px" data-act="logPick">'+(FS.mode==='recipe'?'Add ingredient':entry?'Save':'Log food')+'</button>'+
+    (FS.mode==='recipe'||f.src==='mine'?'':'<button class="btn ghost full" style="margin-top:8px" data-act="saveToMine">'+(saved?'Saved in My Recipes':'Save to My Recipes')+'</button>')+
+    (entry?'<button class="btn ghost full" style="margin-top:8px" data-act="delEntry" data-id="'+entry.id+'">Delete</button>':''));
+  const inp=$('pQty'); if(inp) inp.addEventListener('input',()=>{ const q=parseFloat(inp.value)||0, gg=u.g*q, mm=gg/100; $('pkK').textContent=r0(n.kcal*mm); $('pkP').textContent=r0(n.p*mm); $('pkF').textContent=r0(n.f*mm); $('pkC').textContent=r0(n.c*mm); if($('pkG')) $('pkG').textContent=(u.vol&&u.ap?'≈':'')+r0(gg)+' g'; }); }
+function logEntryV6(f,sv,qty,meal,ds,editId){ const g=sv.g*qty, e={id:editId||uid('e'),name:f.name,brand:f.brand||'',fid:f.id,per100:f.per100,g,qty,svl:sv.label,amt:amtLabel(sv,qty),meal,time:nowHM()};
+  S.food[ds]=S.food[ds]||[]; if(editId){ const k=S.food[ds].findIndex(x=>x.id===editId); if(k>=0){ e.time=S.food[ds][k].time; S.food[ds][k]=e; } } else S.food[ds].push(e);
+  S.foods[f.id]=f; S.recent=[f.id].concat(S.recent.filter(x=>x!==f.id)).slice(0,40); afterLog(); }
+
+/* ---- My Recipes: quick saved items (per user, stored with their data) + full recipes ---- */
+function itemFood(it){ const id='my:'+it.id;
+  if(it.per100&&it.g>0) return {id,src:'mine',name:it.name,brand:'My item',per100:it.per100,servings:[{label:it.serving||'1 serving',g:it.g}].concat(it.servings||[])};
+  return {id,src:'mine',name:it.name,brand:'My item',fixedUnits:true,per100:{kcal:+it.kcal||0,p:+it.p||0,f:+it.f||0,c:+it.c||0},servings:[{label:it.serving||'1 serving',g:100}]}; }
+function itemNut(it){ if(it.per100&&it.g>0){ const m=it.g/100; return {kcal:it.per100.kcal*m,p:it.per100.p*m,f:it.per100.f*m,c:it.per100.c*m}; } return {kcal:+it.kcal||0,p:+it.p||0,f:+it.f||0,c:+it.c||0}; }
+function openRecipes(){ const I=myItems();
+  let h='<h2>My Recipes</h2><div class="grid2" style="margin-top:6px"><button class="btn" data-act="newItem">+ Quick item</button><button class="btn ghost" data-act="newRecipe">+ Recipe</button></div>';
+  h+='<div class="lbl">Saved items</div>'+(I.length?I.map(it=>{ const n=itemNut(it); return '<div class="li"><div class="grow" data-act="logItem" data-id="'+it.id+'" style="cursor:pointer"><div class="nm">'+esc(it.name)+'</div><div class="ds">'+esc(it.serving||'1 serving')+'</div><div class="mline"><b>'+r0(n.kcal)+'</b> kcal<span>P '+r0(n.p)+'</span><span>C '+r0(n.c)+'</span><span>F '+r0(n.f)+'</span></div></div><button class="chip" data-act="editItem" data-id="'+it.id+'">Edit</button><button class="chip red" style="margin-left:6px" data-act="logItem" data-id="'+it.id+'">+</button></div>'; }).join(''):'<div class="small muted" style="padding:10px 2px">Save foods you eat often for one-tap logging</div>');
+  h+='<div class="lbl">Recipes</div>'+(S.recipes.length?S.recipes.map(r=>{ const t=recipeTotals(r), s=r.servings||1; return '<div class="li"><div class="grow" data-act="openRecipe" data-id="'+r.id+'" style="cursor:pointer"><div class="nm">'+esc(r.name)+'</div><div class="ds">'+s+' servings · '+r.items.length+' ingredients</div><div class="mline"><b>'+r0(t.kcal/s)+'</b> kcal<span>P '+r0(t.p/s)+'</span><span>C '+r0(t.c/s)+'</span><span>F '+r0(t.f/s)+'</span></div></div><button class="chip red" data-act="logRecipe" data-id="'+r.id+'">+</button></div>'; }).join(''):'<div class="small muted" style="padding:10px 2px">No recipes yet</div>');
+  openSheet(h,true); }
+function renderItemForm(it){ const ex=myItems().some(i=>i.id===it.id), n=itemNut(it), fromFood=!!(it.per100&&it.g>0);
+  openSheet('<h2>'+(ex?'Edit item':'Quick item')+'</h2><div class="field"><label>Name</label><input id="miN" placeholder="e.g. Morning oats" value="'+esc(it.name||'')+'"></div><div class="field"><label>Serving</label><input id="miS" placeholder="1 bowl" value="'+esc(it.serving||'1 serving')+'"></div>'+
+    (fromFood?'<div class="small muted" style="margin-top:8px">'+macroLine(it.per100,it.g)+'</div>':'<div class="grid2"><div class="field"><label>Calories</label><input id="miK" inputmode="decimal" value="'+(ex?r0(n.kcal):'')+'"></div><div class="field"><label>Protein g</label><input id="miP" inputmode="decimal" value="'+(ex?r0(n.p):'')+'"></div><div class="field"><label>Carbs g</label><input id="miC" inputmode="decimal" value="'+(ex?r0(n.c):'')+'"></div><div class="field"><label>Fat g</label><input id="miF" inputmode="decimal" value="'+(ex?r0(n.f):'')+'"></div></div>')+
+    '<button class="btn full" style="margin-top:14px" data-act="saveItem" data-id="'+it.id+'">Save</button>'+(ex?'<button class="btn ghost full" style="margin-top:8px" data-act="delItem" data-id="'+it.id+'">Delete</button>':'')+'<button class="btn ghost full" style="margin-top:8px" data-act="openRecipes">Back</button>'); }
+var ITEM_DRAFT=null;
+function renderRecipe(){ const t=recipeTotals(RC), sv=RC.servings||1, ex=S.recipes.some(r=>r.id===RC.id);
+  openSheet('<h2>'+(ex?'Edit recipe':'New recipe')+'</h2><div class="field"><input id="rcName" placeholder="Recipe name" value="'+esc(RC.name)+'"></div><div class="field"><label>Servings</label><input id="rcServ" inputmode="numeric" value="'+RC.servings+'"></div><div class="lbl">Ingredients</div>'+
+    RC.items.map((i,k)=>'<div class="fe"><div class="grow"><div class="nm">'+esc(i.name)+'</div><div class="ds">'+(i.amt&&!/ g$/.test(i.amt)?esc(i.amt)+' · ':'')+r0(i.g)+' g · '+r0(i.per100.kcal*i.g/100)+' kcal</div></div><button class="hbtn" style="background:var(--panel2);border-color:var(--border)" data-act="rcDel" data-k="'+k+'">✕</button></div>').join('')+
+    '<button class="btn ghost full" style="margin-top:8px" data-act="rcAdd">+ Ingredient</button><div class="grid4" style="margin-top:12px"><div class="stat"><div class="v">'+r0(t.kcal/sv)+'</div><div class="l">kcal/srv</div></div><div class="stat"><div class="v">'+r0(t.p/sv)+'</div><div class="l">P</div></div><div class="stat"><div class="v">'+r0(t.f/sv)+'</div><div class="l">F</div></div><div class="stat"><div class="v">'+r0(t.c/sv)+'</div><div class="l">C</div></div></div>'+
+    '<div class="tiny dim" style="margin-top:6px;text-align:center">'+r0(t.g)+' g total · '+r0(t.g/sv)+' g per serving</div>'+
+    '<button class="btn full" style="margin-top:14px" data-act="rcSave">Save recipe</button>'+(ex?'<button class="btn ghost full" style="margin-top:8px" data-act="rcLog">Log a serving</button><button class="btn ghost full" style="margin-top:8px" data-act="rcRemove">Delete</button>':'')+'<button class="btn ghost full" style="margin-top:8px" data-act="openRecipes">Back</button>'); }
+Object.assign(ACT,{
+  openRecipes,
+  pickSv:d=>{ const U=unitsFor(FS.pick.f), old=U[FS.pick.si]||U[0], nu=U[+d.k], q=parseFloat($('pQty').value)||1;
+    FS.pick.qty=old&&nu?(nu.std?+(old.g*q/nu.g).toFixed(nu.label==='g'||nu.label==='ml'?0:2):(old.std?1:q)):q; FS.pick.si=+d.k; renderPick(); },
+  logPick:()=>{ const {f,si,entry}=FS.pick, U=unitsFor(f), u=U[si]||U[0], qty=parseFloat($('pQty').value)||1;
+    if(FS.mode==='recipe'){ RC.items.push({fid:f.id,name:f.name,per100:f.per100,g:u.g*qty,amt:amtLabel(u,qty)}); FS.pick=null; renderRecipe(); return; }
+    logEntryV6(f,u,qty,$('pMeal').value,UI.foodDate||todayStr(),entry&&entry.id); FS.pick=null; closeSheet(); render(); toast(entry?'Updated':'Logged'); },
+  saveToMine:()=>{ const {f,si}=FS.pick, U=unitsFor(f), u=U[si]||U[0], qty=parseFloat($('pQty').value)||1;
+    if(myItems().some(i=>i.fid===f.id)) return toast('Already saved');
+    myItems().push({id:uid('m'),fid:f.id,name:f.name,serving:amtLabel(u,qty),per100:f.per100,g:u.g*qty,servings:(f.servings||[]).slice(0,4)}); save(); FS.pick.qty=qty; renderPick(); toast('Saved to My Recipes'); },
+  newItem:()=>renderItemForm({id:uid('m'),name:'',serving:'1 serving'}),
+  editItem:(d,e)=>{ e&&e.stopPropagation&&e.stopPropagation(); const it=myItems().find(i=>i.id===d.id); if(it) renderItemForm(it); },
+  saveItem:d=>{ const I=myItems(), k=I.findIndex(i=>i.id===d.id), base=k>=0?I[k]:{id:d.id}, name=$('miN').value.trim(); if(!name) return toast('Name it');
+    const it={...base,name,serving:$('miS').value.trim()||'1 serving'};
+    if(!(it.per100&&it.g>0)){ const p=+$('miP').value||0, f=+$('miF').value||0, c=+$('miC').value||0, kc=+$('miK').value||r0(p*4+f*9+c*4); if(!kc) return toast('Enter calories'); Object.assign(it,{kcal:kc,p,f,c}); }
+    if(k>=0) I[k]=it; else I.push(it); const fd=itemFood(it); S.foods[fd.id]=fd; save(); openRecipes(); toast('Saved'); },
+  delItem:d=>{ if(!confirm('Delete this item?')) return; S.myItems=myItems().filter(i=>i.id!==d.id); save(); openRecipes(); },
+  logItem:(d,e)=>{ e&&e.stopPropagation&&e.stopPropagation(); const it=myItems().find(i=>i.id===d.id); if(!it) return; const f=itemFood(it); S.foods[f.id]=f; FS={meal:FS.meal&&FS.mode==='log'?FS.meal:mealNow(),q:'',results:[],loading:false,err:'',mode:'log'}; pickFood(f.id); },
+  logRecipe:(d,e)=>{ e&&e.stopPropagation&&e.stopPropagation(); const r=S.recipes.find(x=>x.id===d.id); if(!r) return; const f=recipeFood(r); S.foods[f.id]=f; FS={meal:mealNow(),q:'',results:[],loading:false,err:'',mode:'log'}; pickFood(f.id); },
+  saveQuick:()=>{ const ds=UI.foodDate||todayStr(), p=+$('qP').value||0, f=+$('qF').value||0, c=+$('qC').value||0, k=+$('qK').value||r0(p*4+f*9+c*4); if(!k) return toast('Enter calories');
+    const name=$('qN').value||'Quick add'; S.food[ds]=S.food[ds]||[]; S.food[ds].push({id:uid('e'),quick:true,name,kcal:k,p,f,c,meal:FS.meal||mealNow(),time:nowHM(),amt:'quick add'});
+    if($('qSave')&&$('qSave').checked) myItems().push({id:uid('m'),name,serving:'1 serving',kcal:k,p,f,c}); afterLog(); closeSheet(); render(); },
+  quickAdd:()=>openSheet('<h2>Quick add</h2><div class="field"><label>Name</label><input id="qN" placeholder="Quick add"></div><div class="grid2"><div class="field"><label>Calories</label><input id="qK" inputmode="decimal"></div><div class="field"><label>Protein g</label><input id="qP" inputmode="decimal"></div><div class="field"><label>Fat g</label><input id="qF" inputmode="decimal"></div><div class="field"><label>Carbs g</label><input id="qC" inputmode="decimal"></div></div><label class="row" style="margin-top:12px;gap:8px"><input type="checkbox" id="qSave" style="width:auto"> Save to My Recipes</label><button class="btn full" style="margin-top:14px" data-act="saveQuick">Log</button>')
+});
+
+/* ================= RUN FITNESS UI ================= */
+function statusChip(st){ const m={'ahead':['red','Ahead of goal'],'on track':['red','On track'],'stretch':['','Stretch'],'behind':['','Behind goal']}[st]; return m?'<span class="chip '+m[0]+'">'+m[1]+'</span>':''; }
+function fitnessCard(){ const F=FIT; if(!F) return '';
+  const g=F.goal, cur=F.vdot, tr=F.trend;
+  let h='<div class="card"><h3>Fitness'+(F.status?'<span class="r">'+statusChip(F.status)+'</span>':'')+'</h3>';
+  if(!F.n) return h+'<div class="small muted">Log runs with miles, time and how it felt. Workouts also need the pace of the hard parts.</div></div>';
+  h+='<div class="grid3">'+bigStat('',cur.toFixed(1),'VDOT')+(tr!=null?bigStat('',(tr>=0?'+':'')+tr.toFixed(1),'4 weeks'):'')+(F.pred?bigStat('',mmss(F.pred),'race est.'):'')+'</div>';
+  if(g){ const lo=Math.min(cur,g)-3, hi=Math.max(cur,g)+1.5, X=v=>Math.max(0,Math.min(100,(v-lo)/(hi-lo)*100));
+    h+='<div style="position:relative;height:10px;border-radius:6px;background:var(--panel2);margin:14px 0 6px"><div style="position:absolute;left:0;top:0;bottom:0;width:'+X(cur)+'%;border-radius:6px;background:var(--scarlet)"></div><div style="position:absolute;top:-4px;bottom:-4px;width:2px;left:'+X(g)+'%;background:#fff"></div></div>'+
+      '<div class="row sp tiny dim"><span>Now '+cur.toFixed(1)+'</span><span>Goal '+g.toFixed(1)+' · '+mmss(PLAN.goalSec)+'</span></div>';
+    if(F.status&&F.status!=='ahead') h+='<div class="small muted" style="margin-top:8px">Needs +'+(g-cur).toFixed(1)+' in '+Math.round(F.wks)+' wks ('+(F.need).toFixed(2)+'/wk). Typical gains are 0.1–0.25/wk.</div>';
+    else if(F.status==='ahead') h+='<div class="small muted" style="margin-top:8px">Fitness already supports your goal time.</div>'; }
+  if(F.series&&F.series.length>1) h+='<div style="margin-top:10px">'+lineChart(F.series.map((p,k)=>({x:k,y:p.v})),{fmt:v=>v.toFixed(1),h:110,xl:[fmtDate(F.series[0].d,{month:'short',day:'numeric'}),'Now']})+'</div>';
+  h+='<div class="tiny dim" style="margin-top:6px">Confidence: '+F.conf+' · '+F.n+' scored run'+(F.n===1?'':'s')+' (last 10 wks)</div>';
+  return h+'</div>'; }
+function runReview(rec,before,beforeEasy){ const sc=scoreRun(rec), F=FIT, pc=racePaces(PLAN)||{};
+  let h='<h2 style="text-align:center">Run review</h2>';
+  if(!sc){ const k=runKind(rec.title);
+    h+='<div class="note" style="margin-top:10px">'+(k==='steady'||k==='race'?'Add miles and time to score this run.':'Add the pace of the hard parts to score this workout.')+'</div><button class="btn full" style="margin-top:14px" data-act="closeSheet">Done</button>'; return openSheet(h); }
+  const ref=before.v, d=ref?(sc.v-ref)/ref:0, verdict=d>0.03?'Stronger than your current fitness':d<-0.03?'Tougher than your current fitness — one run barely moves the estimate':'Right in line with your fitness';
+  const dv=F&&F.n?F.vdot-(ref||F.vdot):0;
+  h+='<div class="grid3" style="margin-top:12px">'+bigStat('',sc.v.toFixed(1),'this run')+bigStat('',F?F.vdot.toFixed(1):'—',(Math.abs(dv)>=0.05?(dv>0?'▲ ':'▼ ')+Math.abs(dv).toFixed(1)+' ':'')+'fitness')+(F&&F.pred?bigStat('',mmss(F.pred),'race est.'):'')+'</div>';
+  h+='<div class="note" style="margin-top:10px;text-align:center">'+verdict+'</div>';
+  h+='<div class="small muted" style="text-align:center;margin-top:6px">'+esc(sc.how)+(rec.mi&&rec.sec?' · '+pace(rec.mi,rec.sec):'')+(rec.wp?' · reps '+mmss(rec.wp)+'/mi':'')+(rec.rpe?' · felt '+((FEEL.find(f=>String(f[0])===String(rec.rpe))||[])[1]||''):'')+'</div>';
+  if(F&&F.status) h+='<div style="text-align:center;margin-top:10px">'+statusChip(F.status)+'</div>';
+  if(pc.easy&&beforeEasy&&Math.abs(pc.easy-beforeEasy)>=1) h+='<div class="tiny dim" style="text-align:center;margin-top:8px">Easy pace now '+mmss(pc.easy)+'–'+mmss(pc.easy2)+'/mi (was '+mmss(beforeEasy)+')</div>';
+  h+='<button class="btn full" style="margin-top:14px" data-act="closeSheet">Done</button>'; openSheet(h); }
 
 </script>
 </body>
